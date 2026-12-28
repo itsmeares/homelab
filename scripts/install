@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Shows where the server differs from this repo. Add --apply to copy the files.
+#   scripts/install         files in the home folder
+#   sudo scripts/install    files in /etc and /usr/local
+# The old files go to a dated backup folder first.
+set -euo pipefail
+shopt -s nullglob
+cd "$(dirname "$0")/.."
+
+[[ $# -eq 0 || "$*" == --apply ]] || { echo "Usage: $0 [--apply]" >&2; exit 2; }
+
+sources=() targets=()
+add() {
+    local folder=$1 file
+    shift
+    for file; do
+        sources+=("$file")
+        targets+=("$folder/${file##*/}")
+    done
+}
+
+if [[ $EUID -eq 0 ]]; then
+    backup=/var/backups/homelab
+    add /etc/caddy system/caddy/Caddyfile
+    add /etc/systemd/system/caddy.service.d system/caddy/homelab.conf
+    add /etc/systemd/resolved.conf.d system/dns/adguardhome.conf
+    add /etc/docker system/docker/daemon.json
+    add /etc/systemd/system/docker.service.d system/docker/override.conf
+    add /etc/ssh/sshd_config.d system/ssh/00-homelab-hardening.conf
+    add /etc/sysctl.d system/tailscale/99-tailscale-exit-node.conf
+    add /etc/systemd/system apps/{dynacat,immich}/timers/* system/storage/*.{service,timer}
+    add /usr/local/bin apps/dynacat/scripts/*
+    add /usr/local/sbin apps/immich/scripts/* system/storage/{homelab-drive-health,media-storage-policy}
+else
+    backup=~/.local/state/homelab/backups
+    add ~/.config/systemd/user apps/koito/timers/* scripts/tmux-main.service
+    add ~/.config/homelab scripts/shell.sh
+    add ~/.local/bin scripts/{commands,tmuxagain} scripts/homelab-*
+fi
+
+changed=()
+for i in "${!sources[@]}"; do
+    cmp -s "${sources[i]}" "${targets[i]}" && continue
+    changed+=("$i")
+    diff -uN "${targets[i]}" "${sources[i]}" || true
+done
+
+if [[ ${#changed[@]} -eq 0 ]]; then
+    echo "Nothing to copy."
+    exit
+fi
+printf '\nDifferent:\n'
+for i in "${changed[@]}"; do echo "  ${targets[i]}"; done
+[[ "${1:-}" == --apply ]] || exit 0
+
+# Stop here if a broken file could take the websites or SSH down.
+if [[ $EUID -eq 0 ]]; then
+    caddy validate --envfile /etc/homelab.env --config system/caddy/Caddyfile >/dev/null 2>&1 ||
+        { echo "The Caddyfile or /etc/homelab.env is broken. Nothing was copied." >&2; exit 1; }
+    sshd -t -f system/ssh/00-homelab-hardening.conf ||
+        { echo "The SSH settings are broken. Nothing was copied." >&2; exit 1; }
+fi
+
+backup+="/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$backup"
+for i in "${changed[@]}"; do
+    [[ ! -e "${targets[i]}" ]] || cp -a --parents "${targets[i]}" "$backup"
+    mode=644
+    [[ ! -x "${sources[i]}" ]] || mode=755
+    install -D -m "$mode" "${sources[i]}" "${targets[i]}"
+done
+
+if [[ $EUID -eq 0 ]]; then
+    systemctl daemon-reload
+    systemctl reload caddy
+    echo "Restart SSH, Docker or systemd-resolved yourself if their files changed."
+else
+    systemctl --user daemon-reload
+fi
+echo "Done. Old files: $backup"
