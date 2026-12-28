@@ -21,7 +21,7 @@ services:
     networks:
       - koito
   multi-scrobbler:
-    image: foxxmd/multi-scrobbler:0.21.7
+    image: ghcr.io/itsmeares/multi-scrobbler:0.21.7-apple-music.1
     container_name: multi-scrobbler
     restart: unless-stopped
     user: "1000:1000"
