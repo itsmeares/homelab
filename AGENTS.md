@@ -25,7 +25,7 @@ The repo says how things should run. Before you answer or change anything, check
 - Settings made inside an app, such as Uptime Kuma checks, AdGuard Home lists or Sonarr profiles, stay in that app's data.
 - Coolify writes its own files in `/data/coolify`. Don't edit them by hand.
 - Better ZCP keeps its game servers in `/opt/zomboid-panel`. It looks like an old install, but it is in use.
-- Tailscale Serve sends its main HTTPS address to T3 Code on port 3773, 9444 to port 3200 and 9445 to FlareSolverr on 8191.
+- Tailscale Serve sends its main HTTPS address to T3 Code on port 3773, 9444 to port 3200 and 9445 to Byparr on 8191.
 
 ## Never commit
 

@@ -21,11 +21,15 @@ services:
       - 8191:8191
     volumes:
       - /DATA/AppData/gluetun/data:/gluetun
-  flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
-    container_name: flaresolverr-gluetun
+  byparr:
+    image: ghcr.io/thephaseless/byparr:3.1.1
+    container_name: byparr-gluetun
     restart: unless-stopped
     network_mode: service:gluetun
+    shm_size: 1gb
+    # The browser writes a lot, so keep that off the disk
+    tmpfs:
+      - /tmp:exec,mode=1777,size=1G
     depends_on:
       gluetun:
         condition: service_healthy

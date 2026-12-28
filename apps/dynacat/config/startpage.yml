@@ -136,10 +136,10 @@
               url: http://${TAILNET_IP}:6060
               check-url: http://${LAN_IP}:6060
               icon: /assets/icons/clonarr-official.png
-            - title: FlareSolverr
-              url: https://${TAILNET_NAME}:9445
-              check-url: http://${LAN_IP}:8191
-              icon: /assets/icons/flaresolverr.png
+            - title: Byparr
+              url: https://${TAILNET_NAME}:9445/docs
+              check-url: http://${LAN_IP}:8191/docs
+              icon: sh:byparr
             - title: hotio VPN
               url: https://hotio.dev/containers/base/
               check-url: http://${LAN_IP}:8118/
