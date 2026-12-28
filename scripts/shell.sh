@@ -37,7 +37,7 @@ alias reloadshell='source ~/.bashrc'
 
 # Homelab folders
 alias appdata='cd /DATA/AppData'
-alias caddyconf='sudo micro /etc/caddy/Caddyfile'
+alias caddyconf='micro /DATA/homelab/system/caddy/Caddyfile'
 
 # Smarter cd
 if command -v zoxide >/dev/null 2>&1; then
@@ -47,15 +47,18 @@ fi
 alias health='$HOME/.local/bin/homelab-health'
 
 caddyapply() {
+    local file=/DATA/homelab/system/caddy/Caddyfile
+
     echo "=== Formatting ==="
-    sudo caddy fmt --overwrite /etc/caddy/Caddyfile || return 1
+    caddy fmt --overwrite "$file" || return 1
 
     echo
     echo "=== Validating ==="
-    sudo caddy validate --config /etc/caddy/Caddyfile || return 1
+    caddy validate --envfile /etc/homelab.env --config "$file" || return 1
 
     echo
     echo "=== Reloading ==="
+    sudo install -m 644 "$file" /etc/caddy/Caddyfile || return 1
     sudo systemctl reload caddy || return 1
 
     echo

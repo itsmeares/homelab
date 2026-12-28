@@ -3,6 +3,15 @@
 cat <<'LIST'
 CUSTOM COMMANDS
 
+T3 CODE
+  t3 status                 Service, connection and version
+  t3 update                 Update to the newest version
+  t3 restart                Restart the service
+  t3 logs                   Follow the log
+  t3 connect                Manage T3 Connect
+  t3 pair                   Show a code to add a device
+  t3 transcript <id>        Export a thread
+
 HOMELAB
   homelab-health            Server health screen
   homelab-health-once       Check health once
