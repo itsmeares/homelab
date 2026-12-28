@@ -1,0 +1,34 @@
+server:
+  proxied: true
+  trusted-proxies:
+    - 172.19.0.1
+  editing-users:
+    - ${DYNACAT_USER}
+  assets-path: /app/assets
+  db-path: /app/assets/dynacat.db
+
+branding:
+  logo-text: G11
+  app-name: G11 Dashboard
+  hide-footer: true
+
+theme:
+  custom-css-file: /assets/user.css
+  background-color: 240 8 9
+  primary-color: 43 50 70
+  positive-color: 90 55 55
+  negative-color: 0 70 70
+  contrast-multiplier: 1.1
+
+pages:
+  - $include: startpage.yml
+  - $include: /app/private/home.yml
+  - $include: /app/private/gaming.yml
+
+
+auth:
+  require-auth: true
+  secret-key: ${DYNACAT_SECRET_KEY}
+  users:
+    ${DYNACAT_USER}:
+      password-hash: ${DYNACAT_PASSWORD_HASH}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Generate Dynacat Seerr request data
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/homelab.env
+ExecStart=/usr/local/bin/dynacat-seerr-sync

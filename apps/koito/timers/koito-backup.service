@@ -1,0 +1,6 @@
+[Unit]
+Description=Back up Koito to /DATA/AppData/Backups/koito
+[Service]
+Type=oneshot
+EnvironmentFile=/DATA/AppData/koito/.env
+ExecStart=/usr/bin/python3 /DATA/homelab/apps/koito/scripts/scrobble-ops.py backup

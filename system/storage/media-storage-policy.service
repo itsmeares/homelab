@@ -1,0 +1,9 @@
+[Unit]
+Description=Apply mergerfs media storage percentage policy
+RequiresMountsFor=/mnt/seagate-2tb /mnt/wd-red-3tb /mnt/storage
+After=mnt-storage.mount docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/media-storage-policy

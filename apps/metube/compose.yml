@@ -1,0 +1,21 @@
+name: metube
+
+services:
+  metube:
+    image: ghcr.io/alexta69/metube:latest
+    container_name: metube
+    environment:
+      - DOWNLOAD_DIR=/downloads
+      - PGID=1000
+      - PORT=8081
+      - PUID=1000
+      - STATE_DIR=/config
+      - TEMP_DIR=/downloads
+      - UMASK=022
+    network_mode: bridge
+    ports:
+      - 8082:8081
+    volumes:
+      - /DATA/AppData/metube :/config
+      - /DATA/Media/Downloads:/downloads
+    restart: unless-stopped

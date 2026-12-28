@@ -1,0 +1,9 @@
+# Passwords stay in /DATA/AppData. Only the empty examples belong here.
+.env
+.env.*
+!.env.example
+homelab.env
+*.key
+*.pem
+secrets/
+__pycache__/

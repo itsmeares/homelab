@@ -1,0 +1,28 @@
+listenAddressSingleHTTPFrontend: "0.0.0.0:1337"
+
+authRequireGuestsToLogin: true
+authLocalUsers:
+  enabled: true
+  users:
+    - username: 
+      usergroup: admins
+      password: 
+
+defaultPermissions:
+  view: false
+  exec: false
+  logs: false
+
+accessControlLists:
+  - name: admins
+    matchUsergroups: [admins]
+    addToEveryAction: true
+    permissions:
+      view: true
+      exec: true
+      logs: true
+
+actions:
+  - title: Wake desktop PC
+    icon: ping
+    shell: 'ether-wake -i enp4s0 00:00:00:00:00:00'

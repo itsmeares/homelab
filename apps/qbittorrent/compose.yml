@@ -1,0 +1,19 @@
+name: linuxserver-qbittorrent
+
+services:
+  app:
+    image: ghcr.io/hotio/qbittorrent:release-5.3.1
+    environment:
+      - PGID=1000
+      - PUID=1000
+      - TZ=Europe/London
+      - UMASK=002
+      - WEBUI_PORTS=8081/tcp
+    ports:
+      - 8081:8081
+      - 6881:6881
+      - 6881:6881/udp
+    volumes:
+      - /DATA/AppData/qbittorrent/config:/config
+      - /mnt/storage:/data
+    restart: unless-stopped

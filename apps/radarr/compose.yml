@@ -1,0 +1,16 @@
+name: radarr
+
+services:
+  app:
+    image: linuxserver/radarr:7.0.3
+    container_name: radarr
+    environment:
+      - PGID=1000
+      - PUID=1000
+      - TZ=Europe/London
+    ports:
+      - 7878:7878
+    volumes:
+      - /DATA/AppData/radarr/config:/config
+      - /mnt/storage:/data
+    restart: unless-stopped

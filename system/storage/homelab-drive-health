@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+
+set -u
+
+mapfile -t DISKS < <(
+    /usr/bin/lsblk -dpno NAME,TYPE |
+    /usr/bin/awk '$2 == "disk" { print $1 }'
+)
+
+if [ "${#DISKS[@]}" -eq 0 ]; then
+    echo "No disk found."
+    exit 0
+fi
+
+for DEVICE in "${DISKS[@]}"; do
+    SIZE="$(
+        /usr/bin/lsblk -dn -o SIZE "$DEVICE" 2>/dev/null |
+        /usr/bin/xargs
+    )"
+
+    JSON="$(
+        /usr/sbin/smartctl -j -a "$DEVICE" 2>/dev/null || true
+    )"
+
+    if ! /usr/bin/jq -e . >/dev/null 2>&1 <<<"$JSON"; then
+        echo "Device: $DEVICE"
+        echo "Could not read the SMART data."
+        echo
+        continue
+    fi
+
+    /usr/bin/jq -r \
+        --arg device "$DEVICE" \
+        --arg size "$SIZE" '
+        def attribute($name):
+            (
+                [
+                    .ata_smart_attributes.table[]?
+                    | select(.name == $name)
+                    | .raw.value
+                ][0]
+            ) // null;
+
+        def output($label; $value; $suffix):
+            if $value != null then
+                "\($label): \($value)\($suffix)"
+            else
+                empty
+            end;
+
+        "Device: \($device)",
+        "Model: \(.model_name // .model_family // "Unknown")",
+        "Protocol: \(.device.protocol // "Unknown")",
+        "Size: \($size)",
+        "Health: \(
+
+            if .smart_status.passed == true then
+                "PASSED"
+            elif .smart_status.passed == false then
+                "FAILED"
+            else
+                "UNKNOWN"
+            end
+
+        )",
+
+        output(
+            "Temperature";
+            .temperature.current;
+            " °C"
+        ),
+
+        output(
+            "Power-on hours";
+            .power_on_time.hours;
+            ""
+        ),
+
+        output(
+            "Power cycles";
+            .power_cycle_count;
+            ""
+        ),
+
+        output(
+            "NVMe percentage used";
+            .nvme_smart_health_information_log.percentage_used;
+            "%"
+        ),
+
+        output(
+            "NVMe available spare";
+            .nvme_smart_health_information_log.available_spare;
+            "%"
+        ),
+
+        output(
+            "NVMe unsafe shutdowns";
+            .nvme_smart_health_information_log.unsafe_shutdowns;
+            ""
+        ),
+
+        output(
+            "NVMe media errors";
+            .nvme_smart_health_information_log.media_errors;
+            ""
+        ),
+
+        output(
+            "NVMe error log entries";
+            .nvme_smart_health_information_log.num_err_log_entries;
+            ""
+        ),
+
+        output(
+            "Reallocated sectors";
+            attribute("Reallocated_Sector_Ct");
+            ""
+        ),
+
+        output(
+            "Pending sectors";
+            attribute("Current_Pending_Sector");
+            ""
+        ),
+
+        output(
+            "Offline uncorrectable";
+            attribute("Offline_Uncorrectable");
+            ""
+        ),
+
+        ""
+    ' <<<"$JSON"
+done

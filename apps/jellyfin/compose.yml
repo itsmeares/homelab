@@ -1,0 +1,21 @@
+name: jellyfin
+
+services:
+  main_app:
+    image: jellyfin/jellyfin:12.4
+    container_name: jellyfin
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    environment:
+      - JELLYFIN_CACHE_DIR=/config/cache
+      - JELLYFIN_CONFIG_DIR=/config
+      - JELLYFIN_DATA_DIR=/config/data
+      - JELLYFIN_LOG_DIR=/config/log
+      - TZ=Europe/London
+    network_mode: bridge
+    ports:
+      - 8096:8096
+    volumes:
+      - /DATA/AppData/jellyfin-12-rc2/config:/config
+      - /mnt/storage/media:/data/media
+    restart: unless-stopped

@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh Dynacat Steam wishlist deals
+
+[Timer]
+OnBootSec=2m
+OnUnitActiveSec=6h
+RandomizedDelaySec=5m
+Persistent=true
+Unit=dynacat-steam-wishlist.service
+
+[Install]
+WantedBy=timers.target

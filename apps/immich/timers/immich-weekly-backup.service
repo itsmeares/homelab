@@ -1,0 +1,13 @@
+[Unit]
+Description=Weekly Immich backup to Seagate and WD Red
+RequiresMountsFor=/mnt/seagate-2tb /mnt/wd-red-3tb
+After=docker.service local-fs.target
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/immich-weekly-backup --run
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=infinity

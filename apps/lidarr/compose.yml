@@ -1,0 +1,24 @@
+services:
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:3.1.6
+    container_name: lidarr
+
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: "Europe/London"
+
+    volumes:
+      - /DATA/AppData/lidarr/config:/config
+      - /mnt/storage:/data
+
+    ports:
+      - "8686:8686"
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    restart: unless-stopped
+    labels:
+      # Mislabelled 2021 image, not a real update
+      dockhand.tag.exclude: '^8\.1\.2135$$'

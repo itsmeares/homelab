@@ -1,0 +1,1184 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+VIEW = Path.home() / ".local/bin/homelab-ports"
+CONFIG = Path(
+    os.environ.get(
+        "HOMELAB_PORTS_CONFIG",
+        Path.home() / ".config/homelab-ports/services.conf",
+    )
+)
+
+FIELDS = (
+    "id",
+    "section",
+    "order",
+    "name",
+    "external",
+    "host",
+    "proto",
+    "mode",
+    "rule",
+)
+
+SECTIONS = (
+    "public",
+    "host_port",
+    "host_process",
+    "internal",
+    "servarr",
+    "hidden",
+)
+
+MODES = {
+    "public": {"ufw", "docker", "listen"},
+    "host_port": {"listen"},
+    "host_process": {"process"},
+    "internal": {"listen"},
+    "servarr": {"listen"},
+    "hidden": {"track"},
+}
+
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+PUBLIC_RE = re.compile(
+    r'^\s*public_row\s+"([^"]+)"\s+"([^"]+)"\s+"([^"]+)"\s+'
+    r'"(tcp|udp)"\s+"([^"]+)"(?:\s+"([^"]+)")?\s*$'
+)
+
+INTERNAL_RE = re.compile(
+    r'^\s*internal_row\s+"([^"]+)"\s+"([^"]+)"\s+"(tcp|udp)"\s*$'
+)
+
+HOST_PORT_RE = re.compile(
+    r'^\s*host_listener_row\s+"([^"]+)"\s+"([^"]+)"\s+'
+    r'"(tcp|udp)"\s*$'
+)
+
+HOST_PROCESS_RE = re.compile(
+    r'^\s*process_listener_row\s+"([^"]+)"\s+"([^"]+)"\s*$'
+)
+
+MARKERS = {
+    'printf "\\n${CYAN}PUBLIC / ROUTER FORWARD${RESET}\\n"':
+        "public",
+    'printf "\\n${CYAN}HOST NETWORK SERVICES${RESET}\\n"':
+        "host",
+    'printf "\\n${CYAN}CORE INTERNAL SERVICES${RESET}\\n"':
+        "internal",
+    'printf "\\n${CYAN}SERVARR${RESET}\\n"':
+        "servarr",
+    'printf "\\n${CYAN}UNTRACKED NETWORK LISTENERS${RESET}\\n"':
+        None,
+}
+
+
+def fail(message: str) -> None:
+    raise SystemExit(f"Error: {message}")
+
+
+def check_port(value: str, label: str) -> None:
+    try:
+        port = int(value)
+    except ValueError:
+        fail(f"{label} is not a valid port: {value!r}")
+
+    if not 1 <= port <= 65535:
+        fail(f"{label} must be between 1 and 65535: {value!r}")
+
+
+def validate(rows: list[dict[str, str]]) -> None:
+    seen: set[str] = set()
+
+    for row in rows:
+        row_id = row["id"]
+        section = row["section"]
+
+        if not ID_RE.fullmatch(row_id) or row_id in seen:
+            fail(f"Invalid or repeated id: {row_id!r}")
+
+        seen.add(row_id)
+
+        if section not in SECTIONS:
+            fail(f"{row_id}: invalid section")
+
+        if row["mode"] not in MODES[section]:
+            fail(f"{row_id}: section and mode do not match")
+
+        try:
+            int(row["order"])
+        except ValueError:
+            fail(f"{row_id}: order must be a whole number")
+
+        for field in FIELDS:
+            value = row[field]
+
+            if "|" in value or "\n" in value or "\r" in value:
+                fail(
+                    f"{row_id}: fields cannot contain | "
+                    "or a line break"
+                )
+
+        if section != "hidden" and not row["name"]:
+            fail(f"{row_id}: name cannot be empty")
+
+        if section == "host_process":
+            if (
+                not row["host"]
+                or row["proto"]
+                or row["external"]
+            ):
+                fail(f"{row_id}: invalid host_process entry")
+
+            continue
+
+        check_port(row["host"], f"{row_id}.host")
+
+        if row["proto"] not in {"tcp", "udp"}:
+            fail(f"{row_id}: proto must be tcp or udp")
+
+        if section == "public":
+            check_port(
+                row["external"],
+                f"{row_id}.external",
+            )
+        elif row["external"]:
+            fail(
+                f"{row_id}: external only works "
+                "on a public entry"
+            )
+
+
+def sorted_rows(
+    rows: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    rank = {
+        name: index
+        for index, name in enumerate(SECTIONS)
+    }
+
+    return sorted(
+        rows,
+        key=lambda row: (
+            rank[row["section"]],
+            int(row["order"]),
+            row["id"],
+        ),
+    )
+
+
+def serialize(rows: list[dict[str, str]]) -> str:
+    validate(rows)
+
+    lines = [
+        "# id|section|order|name|external|host|"
+        "proto|mode|rule"
+    ]
+
+    lines.extend(
+        "|".join(row[field] for field in FIELDS)
+        for row in sorted_rows(rows)
+    )
+
+    return "\n".join(lines) + "\n"
+
+
+def load_rows() -> list[dict[str, str]]:
+    if not CONFIG.is_file():
+        fail(
+            f"Config not found: {CONFIG}. "
+            "Run 'homelab-portsctl migrate' first."
+        )
+
+    rows: list[dict[str, str]] = []
+
+    for number, raw in enumerate(
+        CONFIG.read_text().splitlines(),
+        start=1,
+    ):
+        if (
+            not raw.strip()
+            or raw.lstrip().startswith("#")
+        ):
+            continue
+
+        parts = raw.split("|")
+
+        if len(parts) != len(FIELDS):
+            fail(f"{CONFIG}:{number}: broken entry")
+
+        rows.append(dict(zip(FIELDS, parts)))
+
+    validate(rows)
+    return rows
+
+
+def atomic_write(
+    path: Path,
+    content: str,
+    mode: int,
+) -> Path | None:
+    path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    backup: Path | None = None
+
+    if path.exists():
+        stamp = dt.datetime.now().strftime(
+            "%Y-%m-%d_%H-%M-%S"
+        )
+
+        backup = path.with_name(
+            f"{path.name}.backup-{stamp}"
+        )
+
+        shutil.copy2(path, backup)
+
+    file_descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        dir=path.parent,
+        text=True,
+    )
+
+    try:
+        with os.fdopen(
+            file_descriptor,
+            "w",
+        ) as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        os.chmod(temporary_name, mode)
+        os.replace(temporary_name, path)
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+
+    return backup
+
+
+def save_rows(rows: list[dict[str, str]]) -> None:
+    backup = atomic_write(
+        CONFIG,
+        serialize(rows),
+        0o644,
+    )
+
+    print(f"Updated: {CONFIG}")
+
+    if backup:
+        print(f"Backup: {backup}")
+
+
+def show() -> None:
+    print()
+
+    subprocess.run(
+        [str(VIEW)],
+        check=False,
+    )
+
+
+def slug(value: str) -> str:
+    result = re.sub(
+        r"[^a-z0-9]+",
+        "-",
+        value.lower(),
+    ).strip("-")
+
+    return result or "service"
+
+
+def unique_id(
+    base: str,
+    used: set[str],
+) -> str:
+    candidate = base
+    number = 2
+
+    while candidate in used:
+        candidate = f"{base}-{number}"
+        number += 1
+
+    used.add(candidate)
+    return candidate
+
+
+def migrate(_args: argparse.Namespace) -> None:
+    if not VIEW.is_file():
+        fail(f"Script not found: {VIEW}")
+
+    if CONFIG.exists():
+        fail(f"Config already exists: {CONFIG}")
+
+    text = VIEW.read_text()
+
+    if (
+        'PORTS_CONFIG="${HOMELAB_PORTS_CONFIG:-'
+        in text
+    ):
+        fail(
+            "homelab-ports already seems "
+            "to use a config"
+        )
+
+    if (
+        'elif [[ "$firewall" == "listen" ]]; then'
+        not in text
+    ):
+        fail(
+            "No listen mode "
+            "found in public_row"
+        )
+
+    known_match = re.search(
+        r"# Bilinen ve takip edilen portlar\.\n"
+        r"declare -A KNOWN=\(\n.*?\n\)\n",
+        text,
+        flags=re.S,
+    )
+
+    if not known_match:
+        fail("KNOWN block not found")
+
+    known = set(
+        re.findall(
+            r'\["(tcp|udp):(\d+)"\]=1',
+            known_match.group(0),
+        )
+    )
+
+    rows: list[dict[str, str]] = []
+
+    orders = {
+        name: 0
+        for name in SECTIONS
+    }
+
+    used_ids: set[str] = set()
+
+    def add(
+        section: str,
+        name: str,
+        external: str,
+        host: str,
+        proto: str,
+        mode: str,
+        rule: str = "",
+    ) -> None:
+        orders[section] += 10
+
+        suffix = (
+            host
+            if section != "host_process"
+            else "process"
+        )
+
+        row_id = unique_id(
+            f"{slug(name)}-{proto or suffix}-{suffix}",
+            used_ids,
+        )
+
+        rows.append(
+            {
+                "id": row_id,
+                "section": section,
+                "order": str(orders[section]),
+                "name": name,
+                "external": external,
+                "host": host,
+                "proto": proto,
+                "mode": mode,
+                "rule": rule,
+            }
+        )
+
+    current: str | None = None
+
+    for line in text.splitlines():
+        stripped = line.strip()
+
+        if stripped in MARKERS:
+            current = MARKERS[stripped]
+            continue
+
+        match = (
+            PUBLIC_RE.match(line)
+            if current == "public"
+            else None
+        )
+
+        if match:
+            (
+                name,
+                external,
+                host,
+                proto,
+                mode,
+                rule,
+            ) = match.groups()
+
+            add(
+                "public",
+                name,
+                external,
+                host,
+                proto,
+                mode,
+                rule or "",
+            )
+
+            continue
+
+        match = (
+            HOST_PORT_RE.match(line)
+            if current == "host"
+            else None
+        )
+
+        if match:
+            name, host, proto = match.groups()
+
+            add(
+                "host_port",
+                name,
+                "",
+                host,
+                proto,
+                "listen",
+            )
+
+            continue
+
+        match = (
+            HOST_PROCESS_RE.match(line)
+            if current == "host"
+            else None
+        )
+
+        if match:
+            name, process_name = match.groups()
+
+            add(
+                "host_process",
+                name,
+                "",
+                process_name,
+                "",
+                "process",
+            )
+
+            continue
+
+        match = (
+            INTERNAL_RE.match(line)
+            if current in {"internal", "servarr"}
+            else None
+        )
+
+        if match:
+            name, host, proto = match.groups()
+
+            add(
+                current,
+                name,
+                "",
+                host,
+                proto,
+                "listen",
+            )
+
+    if not rows:
+        fail(
+            "Could not read the "
+            "displayed service rows"
+        )
+
+    visible = {
+        (row["proto"], row["host"])
+        for row in rows
+        if (
+            row["proto"] in {"tcp", "udp"}
+            and row["host"].isdigit()
+        )
+    }
+
+    hidden = sorted(
+        known - visible,
+        key=lambda item: (
+            int(item[1]),
+            item[0],
+        ),
+    )
+
+    for proto, port in hidden:
+        orders["hidden"] += 10
+
+        if (proto, port) == ("tcp", "3003"):
+            base = "dbgate"
+            name = "DbGate"
+        else:
+            base = f"tracked-{proto}-{port}"
+            name = ""
+
+        rows.append(
+            {
+                "id": unique_id(
+                    base,
+                    used_ids,
+                ),
+                "section": "hidden",
+                "order": str(orders["hidden"]),
+                "name": name,
+                "external": "",
+                "host": port,
+                "proto": proto,
+                "mode": "track",
+                "rule": "",
+            }
+        )
+
+    loader = r'''# Port list. homelab-portsctl manages this file.
+PORTS_CONFIG="${HOMELAB_PORTS_CONFIG:-$HOME/.config/homelab-ports/services.conf}"
+
+registry_rows() {
+    awk -F'|' '
+        /^[[:space:]]*#/ || NF == 0 { next }
+        NF == 9 { print }
+    ' "$PORTS_CONFIG" 2>/dev/null
+}
+
+registry_section_rows() {
+    local wanted="$1"
+
+    registry_rows |
+        awk -F'|' -v wanted="$wanted" \
+            '$2 == wanted' |
+        sort -t'|' -k3,3n -k1,1
+}
+
+render_registry_section() {
+    local wanted="$1"
+    local id section order name
+    local external host proto mode rule
+
+    while IFS='|' read -r \
+        id section order name \
+        external host proto mode rule; do
+
+        case "$wanted" in
+            public)
+                public_row \
+                    "$name" \
+                    "$external" \
+                    "$host" \
+                    "$proto" \
+                    "$mode" \
+                    "$rule"
+                ;;
+
+            host_port)
+                host_listener_row \
+                    "$name" \
+                    "$host" \
+                    "$proto"
+                ;;
+
+            host_process)
+                process_listener_row \
+                    "$name" \
+                    "$host"
+                ;;
+
+            internal|servarr)
+                internal_row \
+                    "$name" \
+                    "$host" \
+                    "$proto"
+                ;;
+        esac
+    done < <(
+        registry_section_rows "$wanted"
+    )
+}
+
+declare -A KNOWN=()
+
+while IFS='|' read -r \
+    _id _section _order _name \
+    _external host proto _mode _rule; do
+
+    if [[ "$proto" == "tcp" ||
+          "$proto" == "udp" ]] &&
+       [[ "$host" =~ ^[0-9]+$ ]]; then
+
+        KNOWN["${proto}:${host}"]=1
+    fi
+done < <(registry_rows)
+'''
+
+    patched = (
+        text[:known_match.start()]
+        + loader
+        + text[known_match.end():]
+    )
+
+    output: list[str] = []
+    emitted: set[str] = set()
+    current = None
+
+    for line in patched.splitlines():
+        stripped = line.strip()
+
+        if stripped in MARKERS:
+            current = MARKERS[stripped]
+            output.append(line)
+            continue
+
+        target: str | None = None
+
+        if (
+            current == "public"
+            and PUBLIC_RE.match(line)
+        ):
+            target = "public"
+
+        elif (
+            current == "host"
+            and HOST_PORT_RE.match(line)
+        ):
+            target = "host_port"
+
+        elif (
+            current == "host"
+            and HOST_PROCESS_RE.match(line)
+        ):
+            target = "host_process"
+
+        elif (
+            current in {"internal", "servarr"}
+            and INTERNAL_RE.match(line)
+        ):
+            target = current
+
+        if target:
+            if target not in emitted:
+                output.append(
+                    f'render_registry_section "{target}"'
+                )
+
+                emitted.add(target)
+
+            continue
+
+        output.append(line)
+
+    required = {
+        "public",
+        "host_port",
+        "host_process",
+        "internal",
+        "servarr",
+    }
+
+    missing = required - emitted
+
+    if missing:
+        fail(
+            f"Sections that could not be converted: "
+            f"{sorted(missing)}"
+        )
+
+    patched = "\n".join(output) + "\n"
+
+    file_descriptor, temporary_name = (
+        tempfile.mkstemp(
+            prefix=".homelab-ports-check.",
+            dir=VIEW.parent,
+            text=True,
+        )
+    )
+
+    try:
+        with os.fdopen(
+            file_descriptor,
+            "w",
+        ) as handle:
+            handle.write(patched)
+
+        subprocess.run(
+            [
+                "bash",
+                "-n",
+                temporary_name,
+            ],
+            check=True,
+        )
+    finally:
+        if os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+
+    config_backup = atomic_write(
+        CONFIG,
+        serialize(rows),
+        0o644,
+    )
+
+    script_backup = atomic_write(
+        VIEW,
+        patched,
+        VIEW.stat().st_mode & 0o777,
+    )
+
+    print(f"Config        : {CONFIG}")
+    print(f"Script backup : {script_backup}")
+
+    if config_backup:
+        print(f"Config backup : {config_backup}")
+
+    print("Migration finished.")
+
+    show()
+
+
+def find_row(
+    rows: list[dict[str, str]],
+    row_id: str,
+) -> dict[str, str]:
+    for row in rows:
+        if row["id"] == row_id:
+            return row
+
+    fail(f"Entry not found: {row_id}")
+
+
+def next_order(
+    rows: list[dict[str, str]],
+    section: str,
+) -> str:
+    values = [
+        int(row["order"])
+        for row in rows
+        if row["section"] == section
+    ]
+
+    return str(
+        (max(values) if values else 0) + 10
+    )
+
+
+def command_list(
+    args: argparse.Namespace,
+) -> None:
+    rows = load_rows()
+
+    if args.section:
+        rows = [
+            row
+            for row in rows
+            if row["section"] == args.section
+        ]
+
+    print(
+        f"{'ID':<28} "
+        f"{'SECTION':<13} "
+        f"{'ORDER':>5} "
+        f"{'NAME':<24} "
+        f"{'PORT':<17} "
+        "MODE"
+    )
+
+    for row in sorted_rows(rows):
+        if row["section"] == "host_process":
+            port = row["host"]
+
+        elif row["section"] == "public":
+            port = (
+                f"{row['external']}"
+                f"->{row['host']}"
+                f"/{row['proto']}"
+            )
+
+        else:
+            port = (
+                f"{row['host']}"
+                f"/{row['proto']}"
+            )
+
+        print(
+            f"{row['id']:<28} "
+            f"{row['section']:<13} "
+            f"{row['order']:>5} "
+            f"{row['name']:<24} "
+            f"{port:<17} "
+            f"{row['mode']}"
+        )
+
+
+def command_add(
+    args: argparse.Namespace,
+) -> None:
+    rows = load_rows()
+
+    if any(
+        row["id"] == args.id
+        for row in rows
+    ):
+        fail(f"This id already exists: {args.id}")
+
+    defaults = {
+        "public": "listen",
+        "host_port": "listen",
+        "host_process": "process",
+        "internal": "listen",
+        "servarr": "listen",
+        "hidden": "track",
+    }
+
+    external = (
+        args.external
+        or (
+            args.host
+            if args.section == "public"
+            else ""
+        )
+    )
+
+    rows.append(
+        {
+            "id": args.id,
+            "section": args.section,
+            "order": (
+                str(args.order)
+                if args.order is not None
+                else next_order(
+                    rows,
+                    args.section,
+                )
+            ),
+            "name": args.name or "",
+            "external": external,
+            "host": args.host,
+            "proto": args.proto or "",
+            "mode": (
+                args.mode
+                or defaults[args.section]
+            ),
+            "rule": args.rule or "",
+        }
+    )
+
+    save_rows(rows)
+    show()
+
+
+def command_track(
+    args: argparse.Namespace,
+) -> None:
+    rows = load_rows()
+
+    if any(
+        row["id"] == args.id
+        for row in rows
+    ):
+        fail(f"This id already exists: {args.id}")
+
+    rows.append(
+        {
+            "id": args.id,
+            "section": "hidden",
+            "order": (
+                str(args.order)
+                if args.order is not None
+                else next_order(
+                    rows,
+                    "hidden",
+                )
+            ),
+            "name": args.name or "",
+            "external": "",
+            "host": str(args.port),
+            "proto": args.proto,
+            "mode": "track",
+            "rule": "",
+        }
+    )
+
+    save_rows(rows)
+    show()
+
+
+def command_set(
+    args: argparse.Namespace,
+) -> None:
+    rows = load_rows()
+    row = find_row(rows, args.id)
+
+    updates = {
+        "section": args.section,
+        "name": args.name,
+        "external": args.external,
+        "host": args.host,
+        "proto": args.proto,
+        "mode": args.mode,
+        "rule": args.rule,
+    }
+
+    for field, value in updates.items():
+        if value is not None:
+            row[field] = value
+
+    if args.order is not None:
+        row["order"] = str(args.order)
+
+    if args.clear_rule:
+        row["rule"] = ""
+
+    if (
+        row["section"] == "public"
+        and not row["external"]
+    ):
+        row["external"] = row["host"]
+
+    save_rows(rows)
+    show()
+
+
+def command_rename(
+    args: argparse.Namespace,
+) -> None:
+    rows = load_rows()
+
+    matches = [
+        row
+        for row in rows
+        if row["name"] == args.old
+    ]
+
+    if not matches:
+        fail(
+            f"No entry with this name: "
+            f"{args.old!r}"
+        )
+
+    for row in matches:
+        row["name"] = args.new
+
+    save_rows(rows)
+
+    print(
+        f"{len(matches)} entries "
+        "renamed."
+    )
+
+    show()
+
+
+def command_remove(
+    args: argparse.Namespace,
+) -> None:
+    rows = load_rows()
+
+    remaining = [
+        row
+        for row in rows
+        if row["id"] != args.id
+    ]
+
+    if len(remaining) == len(rows):
+        fail(f"Entry not found: {args.id}")
+
+    save_rows(remaining)
+    show()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="homelab-portsctl",
+        description=(
+            "Manages the homelab port list."
+        ),
+    )
+
+    subcommands = parser.add_subparsers(
+        dest="command",
+        required=True,
+    )
+
+    migrate_parser = subcommands.add_parser(
+        "migrate",
+        help="Move the current script to a config file",
+    )
+
+    migrate_parser.set_defaults(
+        func=migrate,
+    )
+
+    list_parser = subcommands.add_parser(
+        "list",
+        help="List entries",
+    )
+
+    list_parser.add_argument(
+        "--section",
+        choices=SECTIONS,
+    )
+
+    list_parser.set_defaults(
+        func=command_list,
+    )
+
+    add_parser = subcommands.add_parser(
+        "add",
+        help="Add an entry",
+    )
+
+    add_parser.add_argument("id")
+
+    add_parser.add_argument(
+        "--section",
+        required=True,
+        choices=SECTIONS,
+    )
+
+    add_parser.add_argument("--name")
+
+    add_parser.add_argument(
+        "--host",
+        required=True,
+    )
+
+    add_parser.add_argument(
+        "--proto",
+        choices=("tcp", "udp"),
+    )
+
+    add_parser.add_argument("--external")
+    add_parser.add_argument("--mode")
+    add_parser.add_argument("--rule")
+
+    add_parser.add_argument(
+        "--order",
+        type=int,
+    )
+
+    add_parser.set_defaults(
+        func=command_add,
+    )
+
+    track_parser = subcommands.add_parser(
+        "track",
+        help="Track a port without showing it",
+    )
+
+    track_parser.add_argument("id")
+
+    track_parser.add_argument(
+        "port",
+        type=int,
+    )
+
+    track_parser.add_argument(
+        "proto",
+        choices=("tcp", "udp"),
+    )
+
+    track_parser.add_argument("--name")
+
+    track_parser.add_argument(
+        "--order",
+        type=int,
+    )
+
+    track_parser.set_defaults(
+        func=command_track,
+    )
+
+    set_parser = subcommands.add_parser(
+        "set",
+        help="Update an entry",
+    )
+
+    set_parser.add_argument("id")
+
+    set_parser.add_argument(
+        "--section",
+        choices=SECTIONS,
+    )
+
+    set_parser.add_argument(
+        "--order",
+        type=int,
+    )
+
+    set_parser.add_argument("--name")
+    set_parser.add_argument("--external")
+    set_parser.add_argument("--host")
+
+    set_parser.add_argument(
+        "--proto",
+        choices=("tcp", "udp"),
+    )
+
+    set_parser.add_argument("--mode")
+    set_parser.add_argument("--rule")
+
+    set_parser.add_argument(
+        "--clear-rule",
+        action="store_true",
+    )
+
+    set_parser.set_defaults(
+        func=command_set,
+    )
+
+    rename_parser = subcommands.add_parser(
+        "rename",
+        help="Rename entries that share a name",
+    )
+
+    rename_parser.add_argument("old")
+    rename_parser.add_argument("new")
+
+    rename_parser.set_defaults(
+        func=command_rename,
+    )
+
+    remove_parser = subcommands.add_parser(
+        "remove",
+        help="Remove an entry by ID",
+    )
+
+    remove_parser.add_argument("id")
+
+    remove_parser.set_defaults(
+        func=command_remove,
+    )
+
+    show_parser = subcommands.add_parser(
+        "show",
+        help="Open the port screen",
+    )
+
+    show_parser.set_defaults(
+        func=lambda _args: show(),
+    )
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

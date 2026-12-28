@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+
+exec "$HOME/.local/bin/homelab-live-view" \
+    3 \
+    docker ps \
+    --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'

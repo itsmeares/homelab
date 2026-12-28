@@ -1,0 +1,42 @@
+name: koito
+services:
+  koito:
+    image: gabehf/koito:v0.3.2
+    container_name: koito
+    restart: unless-stopped
+    ports:
+      - 127.0.0.1:4110:4110
+      - ${TAILNET_IP}:4110:4110
+    environment:
+      KOITO_DEFAULT_USERNAME: ${KOITO_USERNAME}
+      KOITO_DEFAULT_PASSWORD: ${KOITO_PASSWORD}
+      # Lets ${DOMAIN} and its PR previews show the current song.
+      KOITO_CORS_ALLOWED_ORIGINS: https://${DOMAIN},https://*.preview.${DOMAIN}
+      # KOITO_IMPORT_MODE=true turns lookups off for big imports; they run at about 1 listen a second.
+      KOITO_DISABLE_MUSICBRAINZ: ${KOITO_IMPORT_MODE:-false}
+      KOITO_DISABLE_DEEZER: ${KOITO_IMPORT_MODE:-false}
+      KOITO_DISABLE_COVER_ART_ARCHIVE: ${KOITO_IMPORT_MODE:-false}
+    volumes:
+      - /DATA/AppData/koito/data:/etc/koito
+    networks:
+      - koito
+  multi-scrobbler:
+    image: foxxmd/multi-scrobbler:0.21.7
+    container_name: multi-scrobbler
+    restart: unless-stopped
+    user: "1000:1000"
+    # Tailnet only: the config holds the Apple sign-in token and the dashboard has no login.
+    ports:
+      - ${TAILNET_IP}:9078:9078
+    environment:
+      TZ: Europe/London
+      BASE_URL: http://${TAILNET_IP}:9078
+    volumes:
+      - /DATA/AppData/koito/multi-scrobbler/config:/config
+    depends_on:
+      - koito
+    networks:
+      - koito
+networks:
+  koito:
+    name: koito

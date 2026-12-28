@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+
+cat <<'LIST'
+CUSTOM COMMANDS
+
+HOMELAB
+  homelab-health            Server health screen
+  homelab-health-once       Check health once
+  homelab-live-view         Shows any command as a live screen
+  homelab-docker-view       Container screen
+
+STORAGE
+  homelab-storage-status    Storage summary
+  homelab-storage-view      Storage screen
+
+PORTS / NETWORK
+  homelab-ports             Show the ports once
+  homelab-ports-view        Port screen
+  homelab-portsctl          Edit the port list
+
+TMUX
+  tmuxagain                 Build the tmux windows again
+
+STEAM
+  steamlist                 Show the hidden Steam deals
+  steamadd                  Hide a game from the deals
+  steamremove, steamrm      Show a hidden game again
+
+YOUTUBE
+  ytlist                    Show the channels on the start page
+  ytadd                     Add a channel
+  ytremove, ytrm            Remove a channel
+
+START PAGE DATA
+  dynacat-adguard-sync                  Ad blocking stats
+  dynacat-seerr-sync                    Requests
+  dynacat-steam-specials-sync           Steam deals
+  dynacat-steam-specials-apply-ignore   Take hidden games out of the deals
+  dynacat-steam-wishlist-sync           Wishlist deals
+  dynacat-storage-sync                  Disk space
+
+SHELL
+  caddyconf                 Open the Caddyfile
+  caddyapply                Check and load the Caddyfile
+  commands                  Show this list
+LIST

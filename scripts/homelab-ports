@@ -1,0 +1,497 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+GREEN='\033[1;32m'
+YELLOW='\033[1;33m'
+RED='\033[1;31m'
+CYAN='\033[1;36m'
+DIM='\033[2m'
+RESET='\033[0m'
+
+tcp_up() {
+    ss -H -lnt "sport = :$1" 2>/dev/null | grep -q .
+}
+
+udp_up() {
+    ss -H -lnu "sport = :$1" 2>/dev/null | grep -q .
+}
+
+listening() {
+    local proto="$1"
+    local port="$2"
+
+    if [[ "$proto" == "tcp" ]]; then
+        tcp_up "$port"
+    else
+        udp_up "$port"
+    fi
+}
+
+ufw_open() {
+    local proto="$1"
+    local port="$2"
+
+    sudo -n ufw status 2>/dev/null |
+        awk -v target="${port}/${proto}" '
+            $1 == target && $2 == "ALLOW" { found = 1 }
+            END { exit !found }
+        '
+}
+
+docker_open() {
+    local proto="$1"
+    local port="$2"
+
+    sudo -n iptables -S HOMELAB-DOCKER 2>/dev/null |
+        grep -Eq -- "-p ${proto} .*--dport ${port} .*ACCEPT"
+}
+
+public_row() {
+    local name="$1"
+    local external="$2"
+    local internal="$3"
+    local proto="$4"
+    local firewall="$5"
+    local rule_port="${6:-$internal}"
+    local state
+
+    if ! listening "$proto" "$internal"; then
+        state="${YELLOW}DOWN${RESET}"
+    elif [[ "$firewall" == "listen" ]]; then
+        state="${GREEN}UP${RESET}"
+    elif [[ "$firewall" == "ufw" ]] &&
+         ! ufw_open "$proto" "$rule_port"; then
+        state="${RED}BLOCKED${RESET}"
+    elif [[ "$firewall" == "docker" ]] &&
+         ! docker_open "$proto" "$rule_port"; then
+        state="${RED}BLOCKED${RESET}"
+    else
+        state="${GREEN}READY${RESET}"
+    fi
+
+    printf "%-18s %-12s %-13s %b\n" \
+        "$name" \
+        "${external}/${proto}" \
+        "${internal}/${proto}" \
+        "$state"
+}
+
+internal_row() {
+    local name="$1"
+    local port="$2"
+    local proto="$3"
+    local state
+
+    if listening "$proto" "$port"; then
+        state="${GREEN}UP${RESET}"
+    else
+        state="${YELLOW}DOWN${RESET}"
+    fi
+
+    printf "%-22s %-12s %b\n" \
+        "$name" \
+        "${port}/${proto}" \
+        "$state"
+}
+
+host_listener_row() {
+    local name="$1"
+    local port="$2"
+    local proto="$3"
+    local state
+
+    if listening "$proto" "$port"; then
+        state="${GREEN}UP${RESET}"
+    else
+        state="${YELLOW}DOWN${RESET}"
+    fi
+
+    printf "%-22s %-32s %b\n" \
+        "$name" \
+        "${port}/${proto}" \
+        "$state"
+}
+
+process_listener_row() {
+    local name="$1"
+    local process_name="$2"
+    local listeners
+    local state
+
+    listeners="$(
+        (
+            sudo -n "$(command -v ss)" -H -lntup 2>/dev/null ||
+                ss -H -lntup 2>/dev/null
+        ) |
+            awk -v needle="\"${process_name}\"" '
+                index($0, needle) {
+                    proto = $1
+                    bind = $5
+                    sub(/^.*:/, "", bind)
+                    print bind "/" proto
+                }
+            ' |
+            sort -u -t/ -k1,1n -k2,2 |
+            paste -sd, - |
+            sed 's/,/, /g'
+    )"
+
+    if [[ -n "$listeners" ]]; then
+        state="${GREEN}UP${RESET}"
+    else
+        listeners="-"
+        state="${YELLOW}DOWN${RESET}"
+    fi
+
+    printf "%-22s %-32s %b\n" \
+        "$name" \
+        "$listeners" \
+        "$state"
+}
+
+# Port list. homelab-portsctl manages this file.
+PORTS_CONFIG="${HOMELAB_PORTS_CONFIG:-$HOME/.config/homelab-ports/services.conf}"
+
+registry_rows() {
+    awk -F'|' '
+        /^[[:space:]]*#/ || NF == 0 { next }
+        NF == 9 { print }
+    ' "$PORTS_CONFIG" 2>/dev/null
+}
+
+registry_section_rows() {
+    local wanted="$1"
+
+    registry_rows |
+        awk -F'|' -v wanted="$wanted" \
+            '$2 == wanted' |
+        sort -t'|' -k3,3n -k1,1
+}
+
+render_registry_section() {
+    local wanted="$1"
+    local id section order name
+    local external host proto mode rule
+
+    while IFS='|' read -r \
+        id section order name \
+        external host proto mode rule; do
+
+        case "$wanted" in
+            public)
+                public_row \
+                    "$name" \
+                    "$external" \
+                    "$host" \
+                    "$proto" \
+                    "$mode" \
+                    "$rule"
+                ;;
+
+            host_port)
+                host_listener_row \
+                    "$name" \
+                    "$host" \
+                    "$proto"
+                ;;
+
+            host_process)
+                process_listener_row \
+                    "$name" \
+                    "$host"
+                ;;
+
+            internal|servarr)
+                internal_row \
+                    "$name" \
+                    "$host" \
+                    "$proto"
+                ;;
+        esac
+    done < <(
+        registry_section_rows "$wanted"
+    )
+}
+
+declare -A KNOWN=()
+
+while IFS='|' read -r \
+    _id _section _order _name \
+    _external host proto _mode _rule; do
+
+    if [[ "$proto" == "tcp" ||
+          "$proto" == "udp" ]] &&
+       [[ "$host" =~ ^[0-9]+$ ]]; then
+
+        KNOWN["${proto}:${host}"]=1
+    fi
+done < <(registry_rows)
+
+known_listener() {
+    local key="${1}:${2}"
+    [[ -n "${KNOWN[$key]+exists}" ]]
+}
+
+scope_rank() {
+    case "$1" in
+        ALL)     echo 4 ;;
+        LAN)     echo 3 ;;
+        PRIVATE) echo 2 ;;
+        LOCAL)   echo 1 ;;
+        *)       echo 0 ;;
+    esac
+}
+
+shorten() {
+    local value="$1"
+    local max="$2"
+
+    if (( ${#value} > max )); then
+        printf '%s...' "${value:0:max-3}"
+    else
+        printf '%s' "$value"
+    fi
+}
+
+# Match published Docker ports to container names.
+declare -A DOCKER_OWNER=()
+port_regex=':([0-9]+)->[0-9]+/(tcp|udp)'
+
+while IFS=$'\t' read -r container ports; do
+    [[ -z "${container:-}" ]] && continue
+
+    IFS=',' read -ra entries <<< "${ports:-}"
+
+    for entry in "${entries[@]}"; do
+        entry="${entry#"${entry%%[![:space:]]*}"}"
+
+        if [[ "$entry" =~ $port_regex ]]; then
+            key="${BASH_REMATCH[2]}:${BASH_REMATCH[1]}"
+            DOCKER_OWNER["$key"]="$container"
+        fi
+    done
+done < <(
+    docker ps --format '{{.Names}}\t{{.Ports}}' 2>/dev/null
+)
+
+declare -A UNKNOWN_SCOPE=()
+declare -A UNKNOWN_BINDS=()
+declare -A UNKNOWN_OWNER=()
+
+while read -r proto _state _recvq _sendq bind _peer process_info; do
+    [[ -z "${proto:-}" || -z "${bind:-}" ]] && continue
+
+    port="${bind##*:}"
+    key="${proto}:${port}"
+
+    # Tailscale listener ports can change.
+    # They are tracked by process, so keep them off the untracked list.
+    if [[ "${process_info:-}" == *'"tailscaled"'* ]]; then
+        continue
+    fi
+
+    # Tailscale TCP listener ports change.
+    # Track them by process instead of port number.
+    if [[ "${process_info:-}" == *'"tailscaled"'* ]]; then
+        continue
+    fi
+
+    known_listener "$proto" "$port" && continue
+
+    if [[ "$bind" == 127.* ||
+          "$bind" == "[::1]:"* ]]; then
+        scope="LOCAL"
+    elif [[ "$bind" == 0.0.0.0:* ||
+            "$bind" == "[::]:"* ||
+            "$bind" == \*:* ]]; then
+        scope="ALL"
+    elif [[ "$bind" == 192.168.* ]]; then
+        scope="LAN"
+    else
+        scope="PRIVATE"
+    fi
+
+    # Hide internal ports that only listen on localhost.
+    [[ "$scope" == "LOCAL" ]] && continue
+
+    owner="${DOCKER_OWNER[$key]:-}"
+
+    # For a port outside Docker, take the process name from ss.
+    if [[ -z "$owner" && -n "${process_info:-}" ]]; then
+        owner="$(
+            sed -n \
+              's/.*users:(("\([^"]*\)".*/\1/p' \
+              <<< "$process_info"
+        )"
+    fi
+
+    [[ -z "$owner" ]] && owner="unknown"
+
+    if [[ -z "${UNKNOWN_SCOPE[$key]+exists}" ]]; then
+        UNKNOWN_SCOPE["$key"]="$scope"
+        UNKNOWN_BINDS["$key"]="$bind"
+        UNKNOWN_OWNER["$key"]="$owner"
+    else
+        if [[ ",${UNKNOWN_BINDS[$key]}," != *",$bind,"* ]]; then
+            UNKNOWN_BINDS["$key"]+=",${bind}"
+        fi
+
+        if (( $(scope_rank "$scope") >
+              $(scope_rank "${UNKNOWN_SCOPE[$key]}") )); then
+            UNKNOWN_SCOPE["$key"]="$scope"
+        fi
+
+        if [[ "${UNKNOWN_OWNER[$key]}" == "unknown" &&
+              "$owner" != "unknown" ]]; then
+            UNKNOWN_OWNER["$key"]="$owner"
+        fi
+    fi
+done < <(
+    sudo -n "$(command -v ss)" -H -lntup 2>/dev/null ||
+        ss -H -lntu 2>/dev/null
+)
+
+ufw_state="$(
+    sudo -n ufw status 2>/dev/null |
+        awk 'NR == 1 { print $2 }'
+)"
+
+docker_fw_state="$(
+    systemctl is-active \
+      homelab-docker-firewall.service \
+      2>/dev/null
+)"
+
+iface="$(
+    ip route show default |
+        awk '/default/ { print $5; exit }'
+)"
+
+tcp_count="$(
+    ss -H -lnt 2>/dev/null |
+        wc -l |
+        tr -d ' '
+)"
+
+udp_count="$(
+    ss -H -lnu 2>/dev/null |
+        wc -l |
+        tr -d ' '
+)"
+
+printf "${CYAN}HOMELAB PORT STATUS${RESET}  %s\n" \
+    "$(date '+%H:%M:%S')"
+
+printf "UFW: %-8s  Docker FW: %-8s  Interface: %s\n" \
+    "$ufw_state" \
+    "$docker_fw_state" \
+    "$iface"
+
+printf "\n${CYAN}PUBLIC / ROUTER FORWARD${RESET}\n"
+
+printf "%-18s %-12s %-13s %s\n" \
+    "SERVICE" \
+    "EXTERNAL" \
+    "HOST" \
+    "STATUS"
+
+render_registry_section "public"
+
+printf "\n${CYAN}HOST NETWORK SERVICES${RESET}\n"
+
+printf "%-22s %-32s %s\n" \
+    "SERVICE" \
+    "LISTENERS" \
+    "STATUS"
+
+render_registry_section "host_port"
+render_registry_section "host_process"
+
+printf "\n${CYAN}CORE INTERNAL SERVICES${RESET}\n"
+
+printf "%-22s %-12s %s\n" \
+    "SERVICE" \
+    "PORT" \
+    "STATUS"
+
+render_registry_section "internal"
+
+printf "\n${CYAN}SERVARR${RESET}\n"
+
+printf "%-22s %-12s %s\n" \
+    "SERVICE" \
+    "PORT" \
+    "STATUS"
+
+render_registry_section "servarr"
+
+printf "\n${CYAN}UNTRACKED NETWORK LISTENERS${RESET}\n"
+
+UNKNOWN_KEYS=()
+
+if (( ${#UNKNOWN_SCOPE[@]} > 0 )); then
+    mapfile -t UNKNOWN_KEYS < <(
+        printf '%s\n' "${!UNKNOWN_SCOPE[@]}" |
+            sort -t: -k2,2n -k1,1
+    )
+fi
+
+if (( ${#UNKNOWN_KEYS[@]} == 0 )); then
+    printf "${GREEN}None${RESET}\n"
+else
+    printf "%-6s %-7s %-24s %-15s %s\n" \
+        "PROTO" \
+        "PORT" \
+        "BIND" \
+        "SCOPE" \
+        "APPLICATION"
+
+    limit=8
+    shown=0
+
+    for key in "${UNKNOWN_KEYS[@]}"; do
+        proto="${key%%:*}"
+        port="${key##*:}"
+
+        bind="$(
+            shorten "${UNKNOWN_BINDS[$key]}" 24
+        )"
+
+        owner="$(
+            shorten "${UNKNOWN_OWNER[$key]}" 28
+        )"
+
+        scope="${UNKNOWN_SCOPE[$key]}"
+
+        if [[ "$scope" == "ALL" ]]; then
+            scope_display="${RED}ALL INTERFACES${RESET}"
+        elif [[ "$scope" == "LAN" ]]; then
+            scope_display="${YELLOW}LAN${RESET}"
+        else
+            scope_display="${YELLOW}PRIVATE${RESET}"
+        fi
+
+        printf "%-6s %-7s %-24s %-15b %s\n" \
+            "$proto" \
+            "$port" \
+            "$bind" \
+            "$scope_display" \
+            "$owner"
+
+        ((shown++))
+
+        if (( shown >= limit )); then
+            break
+        fi
+    done
+
+    if (( ${#UNKNOWN_KEYS[@]} > limit )); then
+        printf "${DIM}... and %d more listeners${RESET}\n" \
+            "$(( ${#UNKNOWN_KEYS[@]} - limit ))"
+    fi
+fi
+
+printf "\n${DIM}Listeners: TCP %s | UDP %s | Untracked: %s${RESET}\n" \
+    "$tcp_count" \
+    "$udp_count" \
+    "${#UNKNOWN_KEYS[@]}"

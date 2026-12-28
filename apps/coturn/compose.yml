@@ -1,0 +1,18 @@
+name: coturn
+services:
+  coturn:
+    image: coturn/coturn:4.19.2
+    container_name: pairdrop-coturn
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --log-file=stdout
+      - --external-ip=$$(detect-external-ip)
+    volumes:
+      - /DATA/AppData/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - coturn_data:/var/lib/coturn
+volumes:
+  # On a new server, create this volume first with docker volume create
+  coturn_data:
+    external: true
+    name: 78c80c7d9ebd4bc08a1b1c46172b190adb6c0fb157287cef529fbe53b1b6713c

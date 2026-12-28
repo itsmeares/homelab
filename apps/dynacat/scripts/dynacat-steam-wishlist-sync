@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ENV_FILE = Path(
+    "/DATA/AppData/dynacat/.env"
+)
+
+OUTPUT_FILE = Path(
+    "/DATA/AppData/dynacat/assets/"
+    "steam-wishlist-deals.json"
+)
+
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) "
+    "AppleWebKit/537.36 "
+    "Dynacat-Steam-Wishlist/1.0"
+)
+
+
+def read_env(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+
+    for raw_line in path.read_text().splitlines():
+        line = raw_line.strip()
+
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+
+        key, value = line.split("=", 1)
+        value = value.strip()
+
+        if (
+            len(value) >= 2
+            and value[0] == value[-1]
+            and value[0] in {'"', "'"}
+        ):
+            value = value[1:-1]
+
+        values[key.strip()] = value
+
+    return values
+
+
+def request_json(
+    url: str,
+    retries: int = 3,
+) -> object:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+        },
+    )
+
+    last_error: Exception | None = None
+
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(
+                request,
+                timeout=30,
+            ) as response:
+                return json.load(response)
+
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            TimeoutError,
+            json.JSONDecodeError,
+        ) as error:
+            last_error = error
+
+            if attempt + 1 < retries:
+                time.sleep(2 ** attempt)
+
+    raise RuntimeError(
+        f"Request failed after {retries} attempts: "
+        f"{last_error}"
+    )
+
+
+def fetch_wishlist(
+    api_key: str,
+    steam_id: str,
+) -> list[dict]:
+    endpoint = (
+        "https://api.steampowered.com/"
+        "IWishlistService/GetWishlist/v1/"
+    )
+
+    attempts = [
+        {
+            "key": api_key,
+            "input_json": json.dumps(
+                {"steamid": steam_id},
+                separators=(",", ":"),
+            ),
+            "format": "json",
+        },
+        {
+            "key": api_key,
+            "steamid": steam_id,
+            "format": "json",
+        },
+    ]
+
+    last_error: Exception | None = None
+
+    for parameters in attempts:
+        try:
+            url = (
+                endpoint
+                + "?"
+                + urllib.parse.urlencode(parameters)
+            )
+
+            response = request_json(url)
+            items = (
+                response
+                .get("response", {})
+                .get("items")
+            )
+
+            if isinstance(items, list):
+                return items
+
+        except Exception as error:
+            last_error = error
+
+    raise RuntimeError(
+        "Could not get the Steam wishlist: "
+        f"{last_error or 'invalid response'}"
+    )
+
+
+def fetch_app_details(appid: int) -> dict | None:
+    parameters = urllib.parse.urlencode(
+        {
+            "appids": str(appid),
+            "cc": "tr",
+            "l": "english",
+        }
+    )
+
+    url = (
+        "https://store.steampowered.com/"
+        f"api/appdetails?{parameters}"
+    )
+
+    response = request_json(url)
+    entry = response.get(str(appid), {})
+
+    if not entry.get("success"):
+        return None
+
+    data = entry.get("data")
+
+    if not isinstance(data, dict):
+        return None
+
+    return data
+
+
+def main() -> int:
+    environment = read_env(ENV_FILE)
+
+    api_key = environment.get("STEAM_API_KEY", "")
+    steam_id = environment.get("STEAM_ID", "")
+
+    if not api_key or not steam_id:
+        raise RuntimeError(
+            "STEAM_API_KEY or STEAM_ID is missing."
+        )
+
+    wishlist = fetch_wishlist(api_key, steam_id)
+
+    deals: list[dict] = []
+    successful_requests = 0
+
+    for index, item in enumerate(wishlist, start=1):
+        try:
+            appid = int(item["appid"])
+            details = fetch_app_details(appid)
+
+            if details is None:
+                continue
+
+            successful_requests += 1
+
+            price = details.get("price_overview")
+
+            if not isinstance(price, dict):
+                continue
+
+            discount = int(
+                price.get("discount_percent") or 0
+            )
+
+            if discount <= 0:
+                continue
+
+            deals.append(
+                {
+                    "appid": appid,
+                    "name": details.get(
+                        "name",
+                        f"App {appid}",
+                    ),
+                    "discount_percent": discount,
+                    "initial_price": price.get(
+                        "initial_formatted",
+                        "",
+                    ),
+                    "final_price": price.get(
+                        "final_formatted",
+                        "",
+                    ),
+                    "currency": price.get(
+                        "currency",
+                        "USD",
+                    ),
+                    "image": details.get(
+                        "header_image",
+                        "",
+                    ),
+                    "url": (
+                        "https://store.steampowered.com/"
+                        f"app/{appid}/"
+                    ),
+                }
+            )
+
+        except Exception as error:
+            print(
+                f"AppID {item.get('appid', '?')} "
+                f"skipped: {error}",
+                file=sys.stderr,
+            )
+
+        # Go easy on the Steam Store endpoint.
+        if index < len(wishlist):
+            time.sleep(0.6)
+
+    if wishlist and successful_requests == 0:
+        raise RuntimeError(
+            "Could not get store details "
+            "for any wishlist game. "
+            "Keeping the old cache."
+        )
+
+    deals.sort(
+        key=lambda game: (
+            -game["discount_percent"],
+            game["name"].lower(),
+        )
+    )
+
+    payload = {
+        "steam_id": steam_id,
+        "wishlist_count": len(wishlist),
+        "deal_count": len(deals),
+        "updated_at": int(time.time()),
+        "deals": deals,
+    }
+
+    OUTPUT_FILE.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    temporary = OUTPUT_FILE.with_name(
+        OUTPUT_FILE.name + ".tmp"
+    )
+
+    temporary.write_text(
+        json.dumps(
+            payload,
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, OUTPUT_FILE)
+
+    print(
+        f"Wishlist: {len(wishlist)} games | "
+        f"On sale: {len(deals)}"
+    )
+
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as error:
+        print(
+            f"Steam wishlist sync failed: {error}",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)

@@ -1,0 +1,23 @@
+services:
+  qdirstat:
+    image: lscr.io/linuxserver/qdirstat:2.0.20261116
+    container_name: qdirstat
+    restart: unless-stopped
+
+    environment:
+      PUID: "0"
+      PGID: "0"
+      TZ: Europe/London
+      CUSTOM_USER: ${CUSTOM_USER}
+      PASSWORD: ${PASSWORD}
+      HARDEN_DESKTOP: "true"
+
+    ports:
+      - "${LAN_IP}:33001:3001"
+
+    volumes:
+      - /DATA/AppData/qdirstat/config:/config
+      - /:/data/system:rw
+      - /mnt/storage:/data/media:rw
+
+    shm_size: "1gb"

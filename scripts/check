@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Checks every compose file and looks for secrets. Starts nothing.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Example values, so files that need them can be read.
+export LAN_IP=192.0.2.1 TAILNET_IP=192.0.2.2 TS_IP=192.0.2.2 DB_PASSWORD=example
+
+for app in apps/*/; do
+    env_file="$app.env.example"
+    [ -f "$env_file" ] || env_file=/dev/null
+    docker compose --env-file "$env_file" -f "$app/compose.yml" config --quiet --no-env-resolution
+done
+
+if grep -rnE --exclude-dir=.git '\b(192\.168|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]+\.[0-9]+\b|[a-z0-9-]+\.ts\.net' .; then
+    echo "Private address found." >&2
+    exit 1
+fi
+
+docker run --rm --network none -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 dir /repo --redact --no-banner

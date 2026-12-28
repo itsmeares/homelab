@@ -1,0 +1,24 @@
+services:
+  dockhand:
+    image: fnsys/dockhand:v1.0.62
+    container_name: dockhand
+    restart: unless-stopped
+    ports:
+      - 5100:3000
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /DATA/homelab:/DATA/homelab
+      - /DATA/AppData:/DATA/AppData
+      - dockhand_data:/app/data
+    networks:
+      - default
+      - notify
+
+networks:
+  # Made by signal-api, so start that first
+  notify:
+    name: notify
+    external: true
+
+volumes:
+  dockhand_data:

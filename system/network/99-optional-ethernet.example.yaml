@@ -1,0 +1,17 @@
+network:
+  version: 2
+  ethernets:
+    eno1:
+      optional: true
+    enp4s0:
+      optional: true
+      dhcp4: false
+      addresses:
+        - <LAN IP>/24
+      routes:
+        - to: default
+          via: <router IP>
+      nameservers:
+        addresses:
+          - 1.1.1.1
+          - 1.0.0.1

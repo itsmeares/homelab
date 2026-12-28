@@ -1,0 +1,16 @@
+{
+  "sdpSemantics": "unified-plan",
+  "iceServers": [
+    {
+      "urls": "stun:<domain>:3478"
+    },
+    {
+      "urls": [
+        "turn:<domain>:3478?transport=udp",
+        "turn:<domain>:3478?transport=tcp"
+      ],
+      "username": "<same as in turnserver.conf>",
+      "credential": "<same as in turnserver.conf>"
+    }
+  ]
+}

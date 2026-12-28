@@ -1,0 +1,845 @@
+#!/usr/bin/env python3
+
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import yaml
+
+
+CONFIGS = {
+    "home": Path(
+        "/DATA/AppData/dynacat/config/home.yml"
+    ),
+    "gaming": Path(
+        "/DATA/AppData/dynacat/config/gaming.yml"
+    ),
+}
+
+MANAGER = Path(
+    "/usr/local/bin/youtube-channel-manager"
+)
+
+CONTAINER = "dynacat"
+
+CHANNEL_ID_RE = re.compile(
+    r"UC[A-Za-z0-9_-]{20,30}"
+)
+
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) "
+    "AppleWebKit/537.36 "
+    "(KHTML, like Gecko) "
+    "Chrome/126.0 Safari/537.36"
+)
+
+
+class ManagerError(RuntimeError):
+    pass
+
+
+def usage() -> str:
+    return """Usage:
+  ytlist home
+  ytlist gaming
+
+  ytadd home YOUTUBE_LINK
+  ytadd gaming YOUTUBE_LINK
+
+  ytrm home CHANNEL_NAME_OR_LINK
+  ytrm gaming CHANNEL_NAME_OR_LINK
+
+With a channel ID instead:
+  ytadd home UCxxxxxxxxxxxxxxxxxxxxxx "Channel name"
+"""
+
+
+def get_action() -> tuple[str, list[str]]:
+    executable = Path(sys.argv[0]).name
+    args = sys.argv[1:]
+
+    aliases = {
+        "ytlist": "list",
+        "ytadd": "add",
+        "ytrm": "remove",
+        "ytremove": "remove",
+    }
+
+    if executable in aliases:
+        return aliases[executable], args
+
+    if not args:
+        raise ManagerError(usage())
+
+    action = args.pop(0).lower()
+
+    if action not in {
+        "list",
+        "add",
+        "remove",
+    }:
+        raise ManagerError(usage())
+
+    return action, args
+
+
+def get_scope(args: list[str]) -> tuple[str, Path]:
+    if not args:
+        raise ManagerError(usage())
+
+    scope = args.pop(0).lower()
+
+    if scope not in CONFIGS:
+        raise ManagerError(
+            "The page must be home or gaming."
+        )
+
+    path = CONFIGS[scope]
+
+    if not path.is_file():
+        raise ManagerError(
+            f"Config file not found: {path}"
+        )
+
+    return scope, path
+
+
+def leading_spaces(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def find_channels_block(
+    lines: list[str],
+) -> tuple[int, int, str]:
+    widget_matches = []
+
+    for index, line in enumerate(lines):
+        match = re.match(
+            r"^(\s*)-\s*type:\s*videos\s*$",
+            line.rstrip("\n"),
+        )
+
+        if match:
+            widget_matches.append(
+                (
+                    index,
+                    len(match.group(1)),
+                )
+            )
+
+    if len(widget_matches) != 1:
+        raise ManagerError(
+            "Expected exactly one videos widget "
+            f"but found: {len(widget_matches)}"
+        )
+
+    widget_index, widget_indent = widget_matches[0]
+    widget_end = len(lines)
+
+    for index in range(
+        widget_index + 1,
+        len(lines),
+    ):
+        stripped = lines[index].strip()
+
+        if not stripped:
+            continue
+
+        if leading_spaces(lines[index]) <= widget_indent:
+            widget_end = index
+            break
+
+    channels_index = None
+    channels_indent = None
+
+    for index in range(
+        widget_index + 1,
+        widget_end,
+    ):
+        match = re.match(
+            r"^(\s*)channels:\s*$",
+            lines[index].rstrip("\n"),
+        )
+
+        if match:
+            channels_index = index
+            channels_indent = len(match.group(1))
+            break
+
+    if channels_index is None:
+        raise ManagerError(
+            "The videos widget has no channels field."
+        )
+
+    block_start = channels_index + 1
+    block_end = widget_end
+
+    for index in range(
+        block_start,
+        widget_end,
+    ):
+        stripped = lines[index].strip()
+
+        if not stripped:
+            continue
+
+        if leading_spaces(lines[index]) <= channels_indent:
+            block_end = index
+            break
+
+    item_indent = " " * (channels_indent + 2)
+
+    return block_start, block_end, item_indent
+
+
+def parse_entries(
+    lines: list[str],
+    block_start: int,
+    block_end: int,
+) -> list[dict]:
+    entries = []
+
+    for index in range(
+        block_start,
+        block_end,
+    ):
+        match = re.match(
+            r"^\s*-\s*(UC[A-Za-z0-9_-]{20,30})\s*$",
+            lines[index].rstrip("\n"),
+        )
+
+        if not match:
+            continue
+
+        channel_id = match.group(1)
+        comment_index = None
+        name = channel_id
+
+        if index > block_start:
+            comment_match = re.match(
+                r"^\s*#\s*(.*?)\s*$",
+                lines[index - 1].rstrip("\n"),
+            )
+
+            if comment_match:
+                comment_index = index - 1
+                name = comment_match.group(1).strip()
+
+        entries.append(
+            {
+                "id": channel_id,
+                "name": name,
+                "id_index": index,
+                "comment_index": comment_index,
+            }
+        )
+
+    return entries
+
+
+def decode_json_string(value: str) -> str:
+    try:
+        return json.loads(f'"{value}"')
+    except json.JSONDecodeError:
+        return value
+
+
+def fetch_channel_page(url: str) -> str:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept-Language": "en-GB,en;q=0.9",
+            "Accept": "text/html,application/xhtml+xml",
+        },
+    )
+
+    last_error = None
+
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(
+                request,
+                timeout=30,
+            ) as response:
+                return response.read().decode(
+                    "utf-8",
+                    errors="replace",
+                )
+
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            TimeoutError,
+        ) as error:
+            last_error = error
+
+            if attempt < 2:
+                time.sleep(2 ** attempt)
+
+    raise ManagerError(
+        f"Could not get the YouTube page: {last_error}"
+    )
+
+
+def resolve_channel(
+    value: str,
+    preferred_name: str | None = None,
+) -> tuple[str, str]:
+    value = value.strip()
+
+    exact_id = re.fullmatch(
+        r"UC[A-Za-z0-9_-]{20,30}",
+        value,
+    )
+
+    if exact_id:
+        channel_id = exact_id.group(0)
+        url = (
+            "https://www.youtube.com/channel/"
+            + channel_id
+        )
+    else:
+        if value.startswith("@"):
+            value = (
+                "https://www.youtube.com/"
+                + value
+            )
+
+        if not re.match(
+            r"^https?://",
+            value,
+            flags=re.IGNORECASE,
+        ):
+            raise ManagerError(
+                "Enter a valid YouTube channel link "
+                "or a UC channel ID."
+            )
+
+        parsed = urllib.parse.urlparse(value)
+
+        if parsed.netloc.lower() not in {
+            "youtube.com",
+            "www.youtube.com",
+            "m.youtube.com",
+        }:
+            raise ManagerError(
+                "The link is not on youtube.com."
+            )
+
+        url = urllib.parse.urlunparse(
+            (
+                "https",
+                "www.youtube.com",
+                parsed.path.rstrip("/"),
+                "",
+                "",
+                "",
+            )
+        )
+
+        channel_id = ""
+
+    page = fetch_channel_page(url)
+
+    if not channel_id:
+        id_patterns = [
+            (
+                r'https://www\.youtube\.com/'
+                r'feeds/videos\.xml\?channel_id='
+                r'(UC[A-Za-z0-9_-]{20,30})'
+            ),
+            (
+                r'itemprop="channelId"\s+content="'
+                r'(UC[A-Za-z0-9_-]{20,30})'
+            ),
+            (
+                r'content="(UC[A-Za-z0-9_-]{20,30})"\s+'
+                r'itemprop="channelId"'
+            ),
+            (
+                r'"channelMetadataRenderer":\{'
+                r'[\s\S]*?"externalId":'
+                r'"(UC[A-Za-z0-9_-]{20,30})"'
+            ),
+            (
+                r'rel="canonical"\s+href="'
+                r'https://www\.youtube\.com/channel/'
+                r'(UC[A-Za-z0-9_-]{20,30})'
+            ),
+            r'"externalId":"(UC[A-Za-z0-9_-]{20,30})"',
+            r'"channelId":"(UC[A-Za-z0-9_-]{20,30})"',
+            r'"browseId":"(UC[A-Za-z0-9_-]{20,30})"',
+        ]
+
+        for pattern in id_patterns:
+            match = re.search(pattern, page)
+
+            if match:
+                channel_id = match.group(1)
+                break
+
+    if not channel_id:
+        raise ManagerError(
+            "Could not find the YouTube channel ID. "
+            "Try the channel's /channel/UC... link."
+        )
+
+    if preferred_name:
+        name = preferred_name
+    else:
+        name = ""
+
+        name_patterns = [
+            (
+                r'<meta\s+property="og:title"\s+'
+                r'content="([^"]+)"'
+            ),
+            (
+                r'<meta\s+content="([^"]+)"\s+'
+                r'property="og:title"'
+            ),
+            (
+                r'"channelMetadataRenderer":\{'
+                r'"title":"((?:\\.|[^"])*)"'
+            ),
+            r"<title>(.*?)\s*-\s*YouTube</title>",
+        ]
+
+        for position, pattern in enumerate(name_patterns):
+            match = re.search(
+                pattern,
+                page,
+                flags=re.DOTALL,
+            )
+
+            if not match:
+                continue
+
+            name = match.group(1)
+
+            if position == 2:
+                name = decode_json_string(name)
+
+            name = html.unescape(name)
+            break
+
+    name = re.sub(
+        r"\s+",
+        " ",
+        name or channel_id,
+    ).strip()
+
+    return channel_id, name
+
+
+def validate_yaml(text: str) -> None:
+    try:
+        yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise ManagerError(
+            f"YAML validation failed: {error}"
+        )
+
+
+def require_write_access(
+    path: Path,
+    action: str,
+    args: list[str],
+) -> None:
+    if os.access(path, os.W_OK):
+        return
+
+    if os.geteuid() == 0:
+        raise ManagerError(
+            f"The file is not writable: {path}"
+        )
+
+    os.execvp(
+        "sudo",
+        [
+            "sudo",
+            str(MANAGER),
+            action,
+            *args,
+        ],
+    )
+
+
+def save_config(
+    path: Path,
+    lines: list[str],
+) -> Path:
+    text = "".join(lines)
+    validate_yaml(text)
+
+    stamp = time.strftime(
+        "%Y%m%d-%H%M%S"
+    )
+
+    backup = Path(
+        f"{path}.backup-youtube-{stamp}"
+    )
+
+    shutil.copy2(path, backup)
+
+    stat = path.stat()
+
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        delete=False,
+    ) as temporary:
+        temporary.write(text)
+        temporary_path = Path(temporary.name)
+
+    os.chmod(
+        temporary_path,
+        stat.st_mode,
+    )
+
+    try:
+        os.chown(
+            temporary_path,
+            stat.st_uid,
+            stat.st_gid,
+        )
+    except PermissionError:
+        pass
+
+    os.replace(
+        temporary_path,
+        path,
+    )
+
+    return backup
+
+
+def restart_dynacat() -> None:
+    result = subprocess.run(
+        [
+            "docker",
+            "restart",
+            CONTAINER,
+        ],
+        text=True,
+        capture_output=True,
+    )
+
+    if result.returncode != 0:
+        print(
+            "WARNING: The config was saved, but "
+            "Dynacat could not be restarted:",
+            file=sys.stderr,
+        )
+        print(
+            result.stderr.strip(),
+            file=sys.stderr,
+        )
+        return
+
+    print("Dynacat restarted.")
+
+
+def command_list(
+    scope: str,
+    path: Path,
+) -> None:
+    lines = path.read_text(
+        encoding="utf-8",
+    ).splitlines(keepends=True)
+
+    start, end, _ = find_channels_block(lines)
+    entries = parse_entries(
+        lines,
+        start,
+        end,
+    )
+
+    print(
+        f"{scope.upper()} — "
+        f"{len(entries)} channels"
+    )
+
+    for entry in entries:
+        print(
+            f"{entry['name']} - "
+            f"{entry['id']}"
+        )
+
+
+def command_add(
+    scope: str,
+    path: Path,
+    args: list[str],
+) -> None:
+    if not args:
+        raise ManagerError(usage())
+
+    source = args[0]
+    preferred_name = (
+        " ".join(args[1:]).strip()
+        if len(args) > 1
+        else None
+    )
+
+    require_write_access(
+        path,
+        "add",
+        [scope, *args],
+    )
+
+    channel_id, name = resolve_channel(
+        source,
+        preferred_name,
+    )
+
+    lines = path.read_text(
+        encoding="utf-8",
+    ).splitlines(keepends=True)
+
+    start, end, indent = find_channels_block(lines)
+    entries = parse_entries(
+        lines,
+        start,
+        end,
+    )
+
+    existing = next(
+        (
+            entry
+            for entry in entries
+            if entry["id"] == channel_id
+        ),
+        None,
+    )
+
+    if existing:
+        print(
+            f"Already added: "
+            f"{existing['name']} - {channel_id}"
+        )
+        return
+
+    content = lines[start:end]
+
+    while content and not content[-1].strip():
+        content.pop()
+
+    if content:
+        content.append("\n")
+
+    safe_name = name.replace(
+        "\n",
+        " ",
+    ).strip()
+
+    content.extend(
+        [
+            f"{indent}# {safe_name}\n",
+            f"{indent}- {channel_id}\n",
+        ]
+    )
+
+    lines[start:end] = content
+
+    backup = save_config(
+        path,
+        lines,
+    )
+
+    restart_dynacat()
+
+    print(
+        f"Added: {safe_name} - {channel_id}"
+    )
+    print(f"Backup: {backup}")
+
+
+def resolve_remove_query(
+    query: str,
+) -> str:
+    stripped = query.strip()
+
+    if re.fullmatch(
+        r"UC[A-Za-z0-9_-]{20,30}",
+        stripped,
+    ):
+        return stripped
+
+    if (
+        stripped.startswith("@")
+        or re.match(
+            r"^https?://",
+            stripped,
+            flags=re.IGNORECASE,
+        )
+    ):
+        channel_id, _ = resolve_channel(stripped)
+        return channel_id
+
+    return stripped
+
+
+def command_remove(
+    scope: str,
+    path: Path,
+    args: list[str],
+) -> None:
+    if not args:
+        raise ManagerError(usage())
+
+    require_write_access(
+        path,
+        "remove",
+        [scope, *args],
+    )
+
+    query = resolve_remove_query(
+        " ".join(args)
+    )
+
+    lines = path.read_text(
+        encoding="utf-8",
+    ).splitlines(keepends=True)
+
+    start, end, _ = find_channels_block(lines)
+    entries = parse_entries(
+        lines,
+        start,
+        end,
+    )
+
+    if len(entries) <= 1:
+        raise ManagerError(
+            "Not removed, because it is the last channel."
+        )
+
+    exact_matches = [
+        entry
+        for entry in entries
+        if (
+            entry["id"].casefold()
+            == query.casefold()
+            or entry["name"].casefold()
+            == query.casefold()
+        )
+    ]
+
+    matches = exact_matches or [
+        entry
+        for entry in entries
+        if query.casefold()
+        in entry["name"].casefold()
+    ]
+
+    if not matches:
+        raise ManagerError(
+            f"Channel not found: {query}"
+        )
+
+    if len(matches) > 1:
+        print(
+            "More than one channel matches:",
+            file=sys.stderr,
+        )
+
+        for entry in matches:
+            print(
+                f"  {entry['name']} - {entry['id']}",
+                file=sys.stderr,
+            )
+
+        raise ManagerError(
+            "Use a more exact name or the channel ID."
+        )
+
+    entry = matches[0]
+
+    remove_start = (
+        entry["comment_index"]
+        if entry["comment_index"] is not None
+        else entry["id_index"]
+    )
+    remove_end = entry["id_index"] + 1
+
+    if (
+        remove_end < end
+        and not lines[remove_end].strip()
+    ):
+        remove_end += 1
+    elif (
+        remove_start > start
+        and not lines[remove_start - 1].strip()
+    ):
+        remove_start -= 1
+
+    del lines[remove_start:remove_end]
+
+    backup = save_config(
+        path,
+        lines,
+    )
+
+    restart_dynacat()
+
+    print(
+        f"Removed: "
+        f"{entry['name']} - {entry['id']}"
+    )
+    print(f"Backup: {backup}")
+
+
+def main() -> int:
+    try:
+        action, args = get_action()
+        original_args = list(args)
+        scope, path = get_scope(args)
+
+        if action == "list":
+            if args:
+                raise ManagerError(usage())
+
+            command_list(
+                scope,
+                path,
+            )
+
+        elif action == "add":
+            command_add(
+                scope,
+                path,
+                args,
+            )
+
+        elif action == "remove":
+            command_remove(
+                scope,
+                path,
+                args,
+            )
+
+        return 0
+
+    except ManagerError as error:
+        print(
+            f"ERROR: {error}",
+            file=sys.stderr,
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

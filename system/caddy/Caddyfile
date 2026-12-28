@@ -1,0 +1,122 @@
+{
+	http_port 8080
+	https_port 8443
+
+	on_demand_tls {
+		ask http://127.0.0.1:9123
+	}
+}
+
+# Public route. Keep these.
+photos.{$DOMAIN} {
+	reverse_proxy 127.0.0.1:2283
+}
+
+drive.{$DOMAIN} {
+	reverse_proxy 127.0.0.1:2113
+}
+
+# LAN route. Add these.
+https://photos.{$DOMAIN}:443 {
+	bind {$LAN_IP}
+	reverse_proxy 127.0.0.1:2283
+}
+
+https://drive.{$DOMAIN}:443 {
+	bind {$LAN_IP}
+	reverse_proxy 127.0.0.1:2113
+}
+
+watch.{$DOMAIN} {
+	reverse_proxy 127.0.0.1:8096
+}
+
+requests.{$DOMAIN} {
+	reverse_proxy 127.0.0.1:5056
+}
+
+coolify.{$DOMAIN} {
+	route {
+		reverse_proxy /app/* 127.0.0.1:6001
+		reverse_proxy /terminal/ws 127.0.0.1:6002
+		reverse_proxy 127.0.0.1:8000
+	}
+}
+
+www.{$GRAPHON_DOMAIN} {
+	redir https://{$GRAPHON_DOMAIN}{uri} permanent
+}
+
+{$GRAPHON_DOMAIN} {
+	reverse_proxy 127.0.0.1:2214
+}
+
+music.{$DOMAIN} {
+	reverse_proxy 127.0.0.1:4110
+}
+
+start.{$DOMAIN} {
+	reverse_proxy 127.0.0.1:8085
+}
+
+share.{$DOMAIN} {
+	reverse_proxy 127.0.0.1:3000
+}
+
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}
+
+{$DOMAIN} {
+	reverse_proxy 127.0.0.1:9080
+}
+
+http://127.0.0.1:9123 {
+	@allowed vars_regexp preview_domain {query.domain} ^pr-[0-9]+\.preview\.{$DOMAIN_PATTERN}$
+
+	respond @allowed 200
+	respond 403
+}
+
+https:// {
+	@preview host *.preview.{$DOMAIN}
+
+	handle @preview {
+		reverse_proxy 127.0.0.1:9080
+	}
+
+	abort
+
+	tls {
+		on_demand
+	}
+}
+
+dl.{$DOMAIN} {
+	reverse_proxy 127.0.0.1:8082
+}
+
+http://dynacat-data.internal {
+	@data {
+		remote_ip 172.19.0.0/16
+		method GET HEAD
+		path /storage-details.json /adguard-stats.json /seerr-requests.json /steam-specials.json /steam-wishlist-deals.json
+	}
+	handle @data {
+		root * /DATA/AppData/dynacat/assets
+		header Cache-Control "private, no-store"
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}
+
+git.{$DOMAIN} {
+	reverse_proxy 127.0.0.1:3004
+}
+
+https://git.{$DOMAIN}:443 {
+	bind {$LAN_IP}
+	reverse_proxy 127.0.0.1:3004
+}

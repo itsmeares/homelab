@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+
+set -u
+
+echo "============================================================"
+echo " HOMELAB HEALTH — $(date '+%d %b %Y %H:%M:%S')"
+echo "============================================================"
+
+echo
+echo "=== SYSTEM ==="
+
+printf "Uptime: "
+uptime -p
+
+printf "Load:   "
+awk '{print $1, $2, $3}' /proc/loadavg
+
+free -h |
+    awk '/^Mem:/ {
+        printf "RAM:    %s used / %s total\n", $3, $2
+    }'
+
+echo
+echo "=== TEMPERATURES ==="
+
+SENSOR_OUTPUT="$(sensors 2>/dev/null || true)"
+
+if [ -n "$SENSOR_OUTPUT" ]; then
+    awk '
+        /^[^[:space:]].*$/ {
+            chip = $0
+            next
+        }
+
+        /°C/ && chip != "" {
+            line = $0
+
+            # Drop long details such as low/high/crit.
+            sub(/[[:space:]]+\(.*/, "", line)
+            gsub(/^[[:space:]]+/, "", line)
+
+            # Show only the first temperature of each sensor group.
+            if (!(chip in shown)) {
+                printf "%-32s %s\n", chip, line
+                shown[chip] = 1
+            }
+        }
+    ' <<<"$SENSOR_OUTPUT"
+else
+    echo "No temperature sensor found."
+fi
+
+echo
+echo "=== DRIVE HEALTH ==="
+
+sudo -n /usr/local/sbin/homelab-drive-health 2>&1 |
+    sed '/^[[:space:]]*$/d'
+
+echo
+echo "=== FAILED SERVICES ==="
+
+FAILED_SERVICES="$(
+    systemctl --failed --no-legend --plain 2>/dev/null || true
+)"
+
+if [ -n "$FAILED_SERVICES" ]; then
+    printf '%s\n' "$FAILED_SERVICES"
+else
+    echo "None"
+fi
+
+echo
+echo "=== DOCKER PROBLEMS ==="
+
+DOCKER_PROBLEMS="$(
+    docker ps -a \
+        --format '{{.Names}}|{{.Status}}' 2>/dev/null |
+    awk -F'|' '
+        tolower($2) ~ /(unhealthy|restarting|dead)/ {
+            printf "%-35s %s\n", $1, $2
+        }
+    '
+)"
+
+if [ -n "$DOCKER_PROBLEMS" ]; then
+    printf '%s\n' "$DOCKER_PROBLEMS"
+else
+    echo "None"
+fi
+
+echo
+echo "Refresh: 5 seconds | Exit: Ctrl+C"

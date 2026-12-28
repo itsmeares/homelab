@@ -1,0 +1,16 @@
+# What the terminal screens may read as root without a password.
+# Goes to /etc/sudoers.d/homelab. Check it with visudo -cf before copying it.
+Cmnd_Alias HOMELAB_READ = \
+    /usr/local/sbin/homelab-drive-health, \
+    /usr/sbin/ufw status, \
+    /usr/sbin/iptables -S HOMELAB-DOCKER, \
+    /usr/sbin/ip6tables -S HOMELAB-DOCKER6, \
+    /usr/bin/ss -H -lntup, \
+    /usr/sbin/smartctl -H -A /dev/nvme0n1, \
+    /usr/sbin/smartctl -H -A /dev/sda, \
+    /usr/sbin/smartctl -H -A /dev/sdb, \
+    /usr/sbin/smartctl -d sat -H -A /dev/sda, \
+    /usr/sbin/smartctl -d sat -H -A /dev/sdb
+your_user ALL=(root) NOPASSWD: HOMELAB_READ
+
+Defaults:your_user timestamp_timeout=480

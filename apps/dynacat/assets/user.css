@@ -1,0 +1,55 @@
+/* App tiles */
+.app-tiles .dynamic-columns { grid-template-columns: repeat(9, 1fr); gap: 0.4rem; }
+.app-tiles .dynamic-columns > .monitor-site {
+    position: relative;
+    flex-direction: column;
+    gap: 0.7rem;
+    margin: 0;
+    padding: 1rem 0.4rem 0.7rem;
+    border: 0;
+    border-radius: var(--border-radius);
+    text-align: center;
+    transition: background-color .15s;
+}
+.app-tiles .monitor-site:hover { background-color: var(--color-widget-background-highlight); }
+.app-tiles .monitor-site-icon { width: 4rem; filter: none; opacity: 1; top: 0; }
+.app-tiles .monitor-site > .grow { width: 100%; }
+.app-tiles .monitor-site a { font-size: var(--font-size-base); }
+.app-tiles .monitor-site a::after { content: ""; position: absolute; inset: 0; }
+/* Healthy apps show only a dot, the status line appears when one is down */
+.app-tiles .monitor-site a + div:not(.color-negative) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.app-tiles .monitor-site a + .color-negative { font-size: 0; }
+.app-tiles .monitor-site a + .color-negative::after { content: "Down"; font-size: var(--font-size-h6); }
+.app-tiles .monitor-site-status-icon { position: absolute; top: 0.7rem; right: 0.9rem; width: 0.7rem; height: 0.7rem; margin: 0; border-radius: 50%; background: var(--color-positive); }
+.app-tiles .monitor-site:has(.color-negative) .monitor-site-status-icon { background: var(--color-negative); }
+.app-tiles .monitor-site-status-icon svg { display: none; }
+@container widget (max-width: 1000px) {
+    .app-tiles .dynamic-columns { gap: 0.2rem; }
+    .app-tiles .dynamic-columns > .monitor-site { padding-inline: 0; }
+    .app-tiles .monitor-site-icon { width: 3.4rem; }
+    .app-tiles .monitor-site a { font-size: var(--font-size-h6); }
+}
+@container widget (max-width: 799px) { .app-tiles .dynamic-columns { grid-template-columns: repeat(5, 1fr); } }
+@container widget (max-width: 479px) { .app-tiles .dynamic-columns { grid-template-columns: repeat(3, 1fr); } }
+
+/* Laptops: narrower side columns leave room for full rows of apps and posters */
+@media (min-width: 1191px) and (max-width: 1600px) {
+    .page-columns:has(.app-tiles) > .page-column-small { width: 270px; }
+}
+@container widget (min-width: 720px) {
+    .latest-media-grid.cards-grid { --cards-per-row: var(--lm-columns); }
+    @container lm-card (max-width: 120px) { .latest-media-grid .latest-media-meta { display: none; } }
+}
+
+/* Bars for disks and downloads */
+.disk-bar { height: 0.6rem; margin-block: 0.7rem 0.5rem; border-radius: 0.3rem; background: var(--color-separator); overflow: hidden; }
+.disk-bar > div { height: 100%; border-radius: inherit; background: var(--color-primary); }
+.disk-bar-full > div { background: var(--color-negative); }
+.disk-items summary { cursor: pointer; font-size: var(--font-size-h5); }
+.disk-items ul { margin-top: 0.8rem; }
+
+/* Dynacat 3.0.4 can leave a poster invisible when its fallback image is used */
+.latest-media-thumb[loading=lazy]:not(.loaded, .cached) { opacity: 1; }
+
+/* Steam header art is wider than a video thumbnail */
+.deal-cards .thumbnail { aspect-ratio: 460 / 215; }

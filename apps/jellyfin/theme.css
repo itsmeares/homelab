@@ -1,0 +1,30 @@
+@import url('https://cdn.jsdelivr.net/gh/AumGupta/abyss-jellyfin@v1.2.3/abyss.css');
+
+/* Media Bar Enhanced - iPad landscape fix */
+@media (min-width: 769px) and (max-width: 1600px)
+       and (orientation: landscape)
+       and (hover: none)
+       and (pointer: coarse) {
+    .homeSectionsContainer {
+        top: auto !important;
+        margin-top: 74vh !important;
+        padding-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
+    }
+}
+
+/* Home - bottom spacing after Studios */
+#rs-studio-hubs {
+    padding-bottom: 6rem !important;
+}
+
+/* Movie page: stop Abyss pinning the poster to the screen, so it scrolls with the page */
+.layout-desktop .detailPagePrimaryContainer,
+.layout-tv .detailPagePrimaryContainer {
+    position: static !important;
+}
+
+.layout-desktop .detailImageContainer .card,
+.layout-tv .detailImageContainer .card {
+    position: absolute !important;
+    top: 15vh !important;
+}

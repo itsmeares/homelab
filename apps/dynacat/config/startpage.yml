@@ -1,0 +1,414 @@
+- name: Startpage
+  slug: startpage
+  width: wide
+  columns:
+    - size: small
+      widgets:
+        - type: clock
+          hour-format: 24h
+          timezones:
+            - timezone: Europe/London
+              label: London
+            - timezone: Europe/Istanbul
+              label: Istanbul
+            - timezone: America/Los_Angeles
+              label: California, LA
+        - type: calendar
+          first-day-of-week: monday
+          update-interval: 15m
+          hosts:
+            - url: sonarr:http://${LAN_IP}:8989
+              token: "${SONARR_API_KEY}"
+            - url: radarr:http://${LAN_IP}:7878
+              token: "${RADARR_API_KEY}"
+        - type: to-do
+          title: Todo
+          id: homelab
+          storage: server
+        - type: releases
+          token: ${secret:github_releases}
+          title: Releases
+          cache: 12h
+          show-source-icon: true
+          limit: 18
+          collapse-after: 5
+          repositories:
+            - Panonim/dynacat
+            - immich-app/immich
+            - jellyfin/jellyfin
+            - seerr-team/seerr
+            - Sonarr/Sonarr
+            - Radarr/Radarr
+            - linuxserver/docker-bazarr
+            - linuxserver/docker-prowlarr
+            - cyfershepard/jellystat
+            - itsmeares/staaash
+            - alexta69/metube
+
+    - size: full
+      widgets:
+        - type: search
+          hide-header: true
+          search-engine: google
+          new-tab: true
+        - type: latest-media
+          title: New on Jellyfin
+          title-url: https://watch.${DOMAIN}
+          frameless: true
+          item-count: 8
+          columns: 8
+          update-interval: 30m
+          hosts:
+            - url: jellyfin:https://watch.${DOMAIN}
+              token: ${JELLYFIN_API_KEY}
+              libraries:
+                - Movies
+                - TV Shows
+        - type: monitor
+          title: Everyday
+          css-class: app-tiles
+          cache: 1m
+          sites:
+            - title: Jellyfin
+              url: https://watch.${DOMAIN}
+              icon: sh:jellyfin
+            - title: Seerr
+              url: https://requests.${DOMAIN}
+              icon: sh:seerr
+            - title: Immich
+              url: https://photos.${DOMAIN}
+              icon: sh:immich
+            - title: Staaash
+              url: https://drive.${DOMAIN}
+              icon: /assets/icons/staaash.svg
+            - title: Koito
+              url: https://music.${DOMAIN}
+              icon: sh:koito
+            - title: MeTube
+              url: http://${TAILNET_IP}:8082
+              check-url: http://${LAN_IP}:8082
+              icon: sh:metube
+            - title: Home Assistant
+              url: http://${TAILNET_IP}:8123
+              check-url: http://${LAN_IP}:8123
+              icon: sh:home-assistant
+            - title: PairDrop
+              url: https://share.${DOMAIN}
+              check-url: http://${LAN_IP}:3000/
+              icon: /assets/icons/pairdrop.png
+            - title: Graphon
+              url: https://${GRAPHON_DOMAIN}
+              icon: /assets/graphon.png
+            - title: ${DOMAIN}
+              url: https://${DOMAIN}
+              icon: mdi:web
+        - type: monitor
+          title: Servarr
+          css-class: app-tiles
+          cache: 1m
+          sites:
+            - title: Radarr
+              url: http://${TAILNET_IP}:7878
+              check-url: http://${LAN_IP}:7878
+              icon: sh:radarr
+            - title: Sonarr
+              url: http://${TAILNET_IP}:8989
+              check-url: http://${LAN_IP}:8989
+              icon: sh:sonarr
+            - title: Lidarr
+              url: http://${TAILNET_IP}:8686
+              check-url: http://${LAN_IP}:8686
+              icon: sh:lidarr
+            - title: Bazarr
+              url: http://${TAILNET_IP}:6767
+              check-url: http://${LAN_IP}:6767
+              icon: sh:bazarr
+            - title: Prowlarr
+              url: http://${TAILNET_IP}:9696
+              check-url: http://${LAN_IP}:9696
+              icon: sh:prowlarr
+            - title: qBittorrent
+              url: http://${TAILNET_IP}:8081
+              check-url: http://${LAN_IP}:8081
+              icon: sh:qbittorrent
+              alt-status-codes: [401, 403]
+            - title: Clonarr
+              url: http://${TAILNET_IP}:6060
+              check-url: http://${LAN_IP}:6060
+              icon: /assets/icons/clonarr-official.png
+            - title: FlareSolverr
+              url: https://${TAILNET_NAME}:9445
+              check-url: http://${LAN_IP}:8191
+              icon: /assets/icons/flaresolverr.png
+            - title: hotio VPN
+              url: https://hotio.dev/containers/base/
+              check-url: http://${LAN_IP}:8118/
+              icon: /assets/icons/hotio.png
+              alt-status-codes: [400]
+        - type: monitor
+          title: Server
+          css-class: app-tiles
+          cache: 1m
+          sites:
+            - title: Dockhand
+              url: http://${TAILNET_IP}:5100
+              check-url: http://${LAN_IP}:5100
+              icon: sh:dockhand
+            - title: Coolify
+              url: https://coolify.${DOMAIN}
+              icon: sh:coolify
+            - title: Forgejo
+              url: https://git.${DOMAIN}
+              icon: sh:forgejo
+            - title: AdGuard Home
+              url: http://${TAILNET_IP}:3002
+              check-url: http://${LAN_IP}:3002
+              icon: sh:adguard-home
+              alt-status-codes: [301, 302]
+            - title: Uptime Kuma
+              url: http://${TAILNET_IP}:3001/dashboard
+              check-url: http://${LAN_IP}:3001
+              icon: sh:uptime-kuma
+            - title: Umami
+              url: http://${TAILNET_IP}:3003
+              check-url: http://${LAN_IP}:3003
+              icon: sh:umami-light
+            - title: Scrutiny
+              url: http://${TAILNET_IP}:38080
+              check-url: http://${LAN_IP}:38080
+              icon: sh:scrutiny-light
+              alt-status-codes: [301, 302]
+            - title: Jellystat
+              url: http://${TAILNET_IP}:3010
+              check-url: http://${LAN_IP}:3010
+              icon: /assets/icons/jellystat.png
+        - type: split-column
+          max-columns: 3
+          widgets:
+            - type: custom-api
+              title: Storage
+              cache: 5m
+              update-interval: 5m
+              url: http://dynacat-data.internal:8080/storage-details.json
+              template: |
+                <ul class="list list-gap-20">
+                  {{ range .JSON.Array "disks" }}
+                  {{ $p := .Int "percent_used" }}
+                  <li>
+                    <div class="flex justify-between gap-10">
+                      <span class="color-highlight text-truncate">{{ .String "name" }}</span>
+                      <span>{{ .String "free_human" }} free</span>
+                    </div>
+                    <div class="disk-bar{{ if ge $p 90 }} disk-bar-full{{ end }}" role="img" aria-label="{{ $p }}% used"><div style="width:{{ $p }}%"></div></div>
+                    <details class="disk-items">
+                      <summary>{{ $p }}% used</summary>
+                      <ul class="list list-gap-4">
+                        {{ range .Array "items" }}
+                        <li class="flex justify-between gap-10">
+                          <span class="text-truncate">{{ .String "name" }}</span>
+                          <span class="color-highlight shrink-0">{{ .String "human" }}</span>
+                        </li>
+                        {{ end }}
+                      </ul>
+                    </details>
+                  </li>
+                  {{ end }}
+                </ul>
+            - type: custom-api
+              title: DNS
+              title-url: http://${TAILNET_IP}:3002
+              cache: 10m
+              url: http://dynacat-data.internal:8080/adguard-stats.json
+              template: |
+                <div class="flex justify-between text-center">
+                  <div>
+                    <div class="color-highlight size-h3">{{ .JSON.Int "total_queries" | formatNumber }}</div>
+                    <div class="size-h6">QUERIES</div>
+                  </div>
+                  <div>
+                    <div class="color-highlight size-h3">{{ .JSON.Float "blocked_percent" | printf "%.1f" }}%</div>
+                    <div class="size-h6">BLOCKED</div>
+                  </div>
+                  <div>
+                    <div class="color-highlight size-h3">{{ .JSON.Float "average_ms" | printf "%.0f" }}ms</div>
+                    <div class="size-h6">RESPONSE</div>
+                  </div>
+                </div>
+                <ul class="list list-gap-10 margin-top-15 collapsible-container" data-collapse-after="6">
+                  {{ range .JSON.Array "top_blocked_domains" }}
+                  <li class="flex justify-between gap-10">
+                    <span class="text-truncate">{{ .String "domain" }}</span>
+                    <span class="color-highlight">{{ .Int "count" | formatNumber }}</span>
+                  </li>
+                  {{ end }}
+                </ul>
+            - type: custom-api
+              title: Downloads and requests
+              title-url: https://requests.${DOMAIN}
+              cache: 1m
+              update-interval: 1m
+              url: http://dynacat-data.internal:8080/seerr-requests.json
+              subrequests:
+                radarr:
+                  url: http://${LAN_IP}:7878/api/v3/queue?pageSize=20&includeMovie=true
+                  headers:
+                    X-Api-Key: ${RADARR_API_KEY}
+                sonarr:
+                  url: http://${LAN_IP}:8989/api/v3/queue?pageSize=20&includeSeries=true&includeEpisode=true
+                  headers:
+                    X-Api-Key: ${SONARR_API_KEY}
+              template: |
+                {{ $radarr := .Subrequest "radarr" }}
+                {{ $sonarr := .Subrequest "sonarr" }}
+                {{ $active := add ($radarr.JSON.Int "totalRecords") ($sonarr.JSON.Int "totalRecords") }}
+                {{ if eq $active 0 }}
+                <p class="margin-bottom-15">Nothing downloading</p>
+                {{ else }}
+                <ul class="list list-gap-10 margin-bottom-15 collapsible-container" data-collapse-after="4">
+                  {{ range $radarr.JSON.Array "records" }}
+                  <li>
+                    <div class="flex justify-between gap-10">
+                      <span class="color-highlight text-truncate">{{ .String "movie.title" }}</span>
+                      <span class="shrink-0">{{ if .Exists "timeleft" }}{{ .String "timeleft" }}{{ else }}{{ .String "status" }}{{ end }}</span>
+                    </div>
+                    {{ $size := .Float "size" }}{{ if gt $size 0.0 }}<div class="disk-bar"><div style="width:{{ mul (div (sub $size (.Float "sizeleft")) $size) 100.0 | printf "%.0f" }}%"></div></div>{{ end }}
+                  </li>
+                  {{ end }}
+                  {{ range $sonarr.JSON.Array "records" }}
+                  <li>
+                    <div class="flex justify-between gap-10">
+                      <span class="color-highlight text-truncate">{{ .String "series.title" }} S{{ .Int "episode.seasonNumber" }}E{{ .Int "episode.episodeNumber" }}</span>
+                      <span class="shrink-0">{{ if .Exists "timeleft" }}{{ .String "timeleft" }}{{ else }}{{ .String "status" }}{{ end }}</span>
+                    </div>
+                    {{ $size := .Float "size" }}{{ if gt $size 0.0 }}<div class="disk-bar"><div style="width:{{ mul (div (sub $size (.Float "sizeleft")) $size) 100.0 | printf "%.0f" }}%"></div></div>{{ end }}
+                  </li>
+                  {{ end }}
+                </ul>
+                {{ end }}
+                <ul class="list list-gap-10 list-with-separator collapsible-container" data-collapse-after="5">
+                  {{ range .JSON.Array "requests" }}
+                  <li>
+                    <a class="flex justify-between gap-10" href="{{ .String "url" }}" target="_blank" rel="noreferrer">
+                      <span class="color-highlight text-truncate">{{ .String "title" }}</span>
+                      <span class="shrink-0{{ if eq (.String "status") "Available" }} color-positive{{ end }}">{{ .String "status" }}</span>
+                    </a>
+                  </li>
+                  {{ end }}
+                </ul>
+    - size: small
+      widgets:
+        - type: playing
+          title: Now playing
+          hosts:
+            - url: jellyfin:https://watch.${DOMAIN}
+              token: ${JELLYFIN_API_KEY}
+        - type: server-stats
+          title: Server Stats
+          servers:
+            - type: local
+              name: G11
+              hide-swap: true
+              hide-mountpoints-by-default: true
+              mountpoints:
+                "/host/data":
+                  name: Origin 1TB
+                  hide: false
+                "/host/seagate":
+                  name: Seagate 2TB
+                  hide: false
+                "/host/wd-red":
+                  name: WD Red 3TB
+                  hide: false
+                "/host/storage":
+                  name: Media Pool 4.5TB
+                  hide: false
+        - type: speedtest
+          title: Internet Speed
+          update-interval: 12h
+          duration: 15s
+          concurrent: 3
+        - type: custom-api
+          title: Immich Stats
+          title-url: https://photos.${DOMAIN}
+          cache: 15m
+          update-interval: 15m
+          url: http://${LAN_IP}:2283/api/server/statistics
+          headers:
+            x-api-key: "${IMMICH_API_KEY}"
+            Accept: application/json
+          template: |
+            <div>
+              <div class="flex justify-between text-center">
+                <div>
+                  <div class="color-highlight size-h3">
+                    {{ add (.JSON.Int "photos") (.JSON.Int "videos") | formatNumber }}
+                  </div>
+                  <div class="size-h6">ASSETS</div>
+                </div>
+
+                <div>
+                  <div class="color-highlight size-h3">
+                    {{ .JSON.Int "photos" | formatNumber }}
+                  </div>
+                  <div class="size-h6">PHOTOS</div>
+                </div>
+
+                <div>
+                  <div class="color-highlight size-h3">
+                    {{ .JSON.Int "videos" | formatNumber }}
+                  </div>
+                  <div class="size-h6">VIDEOS</div>
+                </div>
+              </div>
+
+              <ul class="list list-gap-10 margin-top-15">
+                <li class="flex justify-between gap-10">
+                  <span>Total storage</span>
+                  <span class="color-highlight">
+                    {{ div (toFloat (.JSON.Int "usage")) 1073741824.0 | printf "%.1f GB" }}
+                  </span>
+                </li>
+
+                <li class="flex justify-between gap-10">
+                  <span>Photos</span>
+                  <span class="color-highlight">
+                    {{ div (toFloat (.JSON.Int "usagePhotos")) 1073741824.0 | printf "%.1f GB" }}
+                  </span>
+                </li>
+
+                <li class="flex justify-between gap-10">
+                  <span>Videos</span>
+                  <span class="color-highlight">
+                    {{ div (toFloat (.JSON.Int "usageVideos")) 1073741824.0 | printf "%.1f GB" }}
+                  </span>
+                </li>
+              </ul>
+
+              <div class="margin-top-15 size-h5 color-subdue">
+                USERS
+              </div>
+
+              <ul class="list list-gap-10 margin-top-10">
+                {{ range .JSON.Array "usageByUser" }}
+                <li>
+                  <div class="flex justify-between gap-10">
+                    <span class="text-truncate">
+                      {{ .String "userName" }}
+                    </span>
+                    <span class="color-highlight">
+                      {{ div (toFloat (.Int "usage")) 1073741824.0 | printf "%.1f GB" }}
+                    </span>
+                  </div>
+
+                  <ul class="list-horizontal-text">
+                    <li>
+                      {{ .Int "photos" | formatNumber }} photos
+                    </li>
+                    <li>
+                      {{ .Int "videos" | formatNumber }} videos
+                    </li>
+                  </ul>
+                </li>
+                {{ end }}
+              </ul>
+            </div>

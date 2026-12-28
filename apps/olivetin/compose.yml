@@ -1,0 +1,13 @@
+services:
+  olivetin:
+    build:
+      context: .
+    image: olivetin-wol:local
+    container_name: olivetin
+    network_mode: host
+    user: "0:0"
+    restart: unless-stopped
+    labels:
+      - dockhand.update=false
+    volumes:
+      - /DATA/AppData/olivetin/config.yaml:/config/config.yaml:ro

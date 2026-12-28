@@ -1,0 +1,17 @@
+name: signal-api
+services:
+  signal-api:
+    image: bbernhard/signal-cli-rest-api:0.102
+    container_name: signal-api
+    restart: unless-stopped
+    environment:
+      MODE: json-rpc
+    ports:
+      - 127.0.0.1:8089:8080
+    volumes:
+      - /DATA/AppData/signal-api/data:/home/.local/share/signal-cli
+    networks:
+      - notify
+networks:
+  notify:
+    name: notify

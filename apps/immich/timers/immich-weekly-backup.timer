@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Immich backup every Monday after database dump
+
+[Timer]
+OnCalendar=Mon *-*-* 03:15:00
+Persistent=true
+AccuracySec=1min
+Unit=immich-weekly-backup.service
+
+[Install]
+WantedBy=timers.target

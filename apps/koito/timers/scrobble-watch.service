@@ -1,0 +1,6 @@
+[Unit]
+Description=Alert on Signal when multi-scrobbler stops recording
+[Service]
+Type=oneshot
+EnvironmentFile=/DATA/AppData/koito/.env
+ExecStart=/usr/bin/python3 /DATA/homelab/apps/koito/scripts/scrobble-ops.py watch

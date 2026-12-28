@@ -1,0 +1,8 @@
+[Unit]
+Description=Generate Dynacat AdGuard statistics
+After=network-online.target adguard-home.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dynacat-adguard-sync

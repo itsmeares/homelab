@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh curated Steam deals for Dynacat
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dynacat-steam-specials-sync
+ExecStartPost=/usr/local/bin/dynacat-steam-specials-apply-ignore --refresh-cache
+Nice=10

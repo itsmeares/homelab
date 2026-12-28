@@ -1,0 +1,490 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+GREEN='\033[1;32m'
+YELLOW='\033[1;33m'
+RED='\033[1;31m'
+CYAN='\033[1;36m'
+DIM='\033[2m'
+RESET='\033[0m'
+
+human_bytes() {
+    numfmt --to=iec-i --suffix=B "$1" 2>/dev/null ||
+        printf '%s B' "$1"
+}
+
+usage_bar() {
+    local percent="${1%\%}"
+    local width=30
+    local filled
+    local green_end
+    local yellow_end
+    local i
+
+    [[ "$percent" =~ ^[0-9]+$ ]] || percent=0
+
+    (( percent < 0 )) && percent=0
+    (( percent > 100 )) && percent=100
+
+    filled=$((percent * width / 100))
+    green_end=$((width * 60 / 100))
+    yellow_end=$((width * 80 / 100))
+
+    printf '['
+
+    for ((i = 1; i <= width; i++)); do
+        if (( i <= filled )); then
+            if (( i <= green_end )); then
+                printf '%b#%b' "$GREEN" "$RESET"
+            elif (( i <= yellow_end )); then
+                printf '%b#%b' "$YELLOW" "$RESET"
+            else
+                printf '%b#%b' "$RED" "$RESET"
+            fi
+        else
+            printf '%b-%b' "$DIM" "$RESET"
+        fi
+    done
+
+    printf ']'
+}
+
+disk_for_mount() {
+    local mount="$1"
+    local source parent disk
+
+    source="$(
+        findmnt -n -o SOURCE --target "$mount" 2>/dev/null ||
+            true
+    )"
+
+    parent="$(
+        lsblk -no PKNAME "$source" 2>/dev/null |
+            head -1
+    )"
+
+    if [[ -n "$parent" ]]; then
+        disk="/dev/$parent"
+    else
+        disk="$source"
+    fi
+
+    printf '%s\t%s\n' "$source" "$disk"
+}
+
+smart_summary() {
+    local disk="$1"
+    local output health temperature
+
+    output="$(
+        sudo -n smartctl -H -A "$disk" 2>/dev/null ||
+            true
+    )"
+
+    if ! grep -Eq \
+        'SMART overall-health|SMART Health Status|Temperature_Celsius|Airflow_Temperature|^Temperature:' \
+        <<< "$output"; then
+        output="$(
+            sudo -n smartctl -d sat -H -A "$disk" 2>/dev/null ||
+                true
+        )"
+    fi
+
+    health="$(
+        awk '
+            /SMART overall-health self-assessment test result:/ {
+                sub(/^.*:[[:space:]]*/, "")
+                print
+                exit
+            }
+
+            /SMART Health Status:/ {
+                sub(/^.*:[[:space:]]*/, "")
+                print
+                exit
+            }
+        ' <<< "$output"
+    )"
+
+    temperature="$(
+        awk '
+            /Temperature_Celsius|Airflow_Temperature_Cel/ {
+                for (i = NF; i >= 1; i--) {
+                    if ($i ~ /^[0-9]+$/) {
+                        print $i
+                        exit
+                    }
+                }
+            }
+
+            /^Temperature:/ {
+                for (i = 2; i <= NF; i++) {
+                    if ($i ~ /^[0-9]+$/) {
+                        print $i
+                        exit
+                    }
+                }
+            }
+        ' <<< "$output"
+    )"
+
+    printf '%s\t%s\n' \
+        "${health:-N/A}" \
+        "${temperature:-N/A}"
+}
+
+mount_card() {
+    local title="$1"
+    local mount="$2"
+
+    local source disk
+    local size used available percent filesystem
+    local model health temperature
+    local health_display temperature_display
+
+    if ! findmnt --target "$mount" >/dev/null 2>&1; then
+        printf '%-24s %b\n\n' "$title" "${RED}NOT MOUNTED${RESET}"
+        return
+    fi
+
+    IFS=$'\t' read -r source disk < <(
+        disk_for_mount "$mount"
+    )
+
+    read -r size used available percent filesystem < <(
+        df -B1 \
+            --output=size,used,avail,pcent,fstype \
+            "$mount" |
+        tail -1
+    )
+
+    model="$(
+        lsblk -dn -o MODEL "$disk" 2>/dev/null |
+            sed 's/[[:space:]]*$//'
+    )"
+
+    [[ -n "$model" ]] || model="Unknown model"
+
+    IFS=$'\t' read -r health temperature < <(
+        smart_summary "$disk"
+    )
+
+    case "${health^^}" in
+        *PASSED*|*OK*)
+            health_display="${GREEN}${health}${RESET}"
+            ;;
+        N/A)
+            health_display="${DIM}N/A${RESET}"
+            ;;
+        *)
+            health_display="${RED}${health}${RESET}"
+            ;;
+    esac
+
+    if [[ "$temperature" =~ ^[0-9]+$ ]]; then
+        if (( temperature >= 55 )); then
+            temperature_display="${RED}${temperature}°C${RESET}"
+        elif (( temperature >= 45 )); then
+            temperature_display="${YELLOW}${temperature}°C${RESET}"
+        else
+            temperature_display="${GREEN}${temperature}°C${RESET}"
+        fi
+    else
+        temperature_display="${DIM}N/A${RESET}"
+    fi
+
+    printf '%b%s%b\n' "$CYAN" "$title" "$RESET"
+    printf '  Model:   %s\n' "$model"
+    printf '  Device:  %-16s Mount: %s\n' "$disk" "$mount"
+    printf '  Source:  %-16s FS: %s\n' "$source" "$filesystem"
+
+    printf '  Usage:   '
+    usage_bar "$percent"
+    printf '  %4s\n' "$percent"
+
+    printf '  Used:    %-10s Free: %-10s Total: %s\n' \
+        "$(human_bytes "$used")" \
+        "$(human_bytes "$available")" \
+        "$(human_bytes "$size")"
+
+    printf '  SMART:   %b    Temperature: %b\n\n' \
+        "$health_display" \
+        "$temperature_display"
+}
+
+
+pool_card() {
+    local title="$1"
+    local mount="$2"
+
+    local source
+    local size used available percent filesystem
+
+    if ! findmnt --target "$mount" >/dev/null 2>&1; then
+        printf '%-24s %b\n\n' "$title" "${RED}NOT MOUNTED${RESET}"
+        return
+    fi
+
+    source="$(
+        findmnt -n -o SOURCE --target "$mount" 2>/dev/null ||
+            true
+    )"
+
+    read -r size used available percent filesystem < <(
+        df -B1 \
+            --output=size,used,avail,pcent,fstype \
+            "$mount" |
+        tail -1
+    )
+
+    printf '%b%s%b\n' "$CYAN" "$title" "$RESET"
+    printf '  Source:  %-20s Mount: %s\n' "$source" "$mount"
+    printf '  FS:      %s\n' "$filesystem"
+
+    printf '  Usage:   '
+    usage_bar "$percent"
+    printf '  %4s\n' "$percent"
+
+    printf '  Used:    %-10s Free: %-10s Total: %s\n' \
+        "$(human_bytes "$used")" \
+        "$(human_bytes "$available")" \
+        "$(human_bytes "$size")"
+
+    printf '  Branches:\n'
+    printf '    /mnt/seagate-2tb/data\n'
+    printf '    /mnt/wd-red-3tb/data\n\n'
+}
+
+media_policy_card() {
+    local state_file="/run/homelab/media-storage-policy"
+
+    local SEAGATE_PERCENT="N/A"
+    local SEAGATE_MODE="N/A"
+    local SEAGATE_CLOSE="N/A"
+    local SEAGATE_OPEN="N/A"
+
+    local WD_PERCENT="N/A"
+    local WD_MODE="N/A"
+    local WD_CLOSE="N/A"
+    local WD_OPEN="N/A"
+
+    local MEDIA_BLOCKED="N/A"
+    local QBIT_STATE="N/A"
+    local UPDATED="N/A"
+
+    local seagate_color
+    local seagate_description
+    local wd_color
+    local wd_description
+    local qbit_color
+    local qbit_description
+    local target_color
+    local target_description
+
+    printf '%bMEDIA WRITE POLICY%b\n' "$CYAN" "$RESET"
+
+    if [[ ! -r "$state_file" ]]; then
+        printf '  Status:   %bPOLICY STATE UNAVAILABLE%b\n\n' \
+            "$RED" \
+            "$RESET"
+        return
+    fi
+
+    # Read-only status file written by root.
+    # shellcheck disable=SC1090
+    source "$state_file"
+
+    case "$SEAGATE_MODE" in
+        RW)
+            seagate_color="$GREEN"
+            seagate_description="new media allowed"
+            ;;
+        NC)
+            seagate_color="$YELLOW"
+            seagate_description="new media blocked"
+            ;;
+        *)
+            seagate_color="$RED"
+            seagate_description="unknown state"
+            ;;
+    esac
+
+    case "$WD_MODE" in
+        RW)
+            wd_color="$GREEN"
+            wd_description="new media allowed"
+            ;;
+        NC)
+            wd_color="$YELLOW"
+            wd_description="new media blocked"
+            ;;
+        *)
+            wd_color="$RED"
+            wd_description="unknown state"
+            ;;
+    esac
+
+    case "$QBIT_STATE" in
+        running)
+            qbit_color="$GREEN"
+            qbit_description="RUNNING"
+            ;;
+        stopped-by-policy)
+            qbit_color="$RED"
+            qbit_description="STOPPED BY POLICY"
+            ;;
+        stopped-manually)
+            qbit_color="$YELLOW"
+            qbit_description="STOPPED MANUALLY"
+            ;;
+        missing)
+            qbit_color="$RED"
+            qbit_description="CONTAINER MISSING"
+            ;;
+        *)
+            qbit_color="$RED"
+            qbit_description="UNKNOWN"
+            ;;
+    esac
+
+    if [[ "$SEAGATE_MODE" == "NC" && "$WD_MODE" == "NC" ]]; then
+        target_color="$RED"
+        target_description="BLOCKED — no writable media branch"
+    elif [[ "$SEAGATE_MODE" == "NC" && "$WD_MODE" == "RW" ]]; then
+        target_color="$GREEN"
+        target_description="WD Red"
+    elif [[ "$SEAGATE_MODE" == "RW" && "$WD_MODE" == "NC" ]]; then
+        target_color="$GREEN"
+        target_description="Seagate"
+    elif [[ "$SEAGATE_MODE" == "RW" && "$WD_MODE" == "RW" ]]; then
+        target_color="$GREEN"
+        target_description="Seagate / WD Red — mergerfs selection"
+    else
+        target_color="$RED"
+        target_description="UNKNOWN"
+    fi
+
+    printf '  Seagate:  %b%-2s%b — %-18s Usage: %3s%%\n' \
+        "$seagate_color" \
+        "$SEAGATE_MODE" \
+        "$RESET" \
+        "$seagate_description" \
+        "$SEAGATE_PERCENT"
+
+    printf '             Close: %s%%   Reopen: %s%%\n' \
+        "$SEAGATE_CLOSE" \
+        "$SEAGATE_OPEN"
+
+    printf '  WD Red:   %b%-2s%b — %-18s Usage: %3s%%\n' \
+        "$wd_color" \
+        "$WD_MODE" \
+        "$RESET" \
+        "$wd_description" \
+        "$WD_PERCENT"
+
+    printf '             Close: %s%%   Reopen: %s%%\n' \
+        "$WD_CLOSE" \
+        "$WD_OPEN"
+
+    printf '  New media target: %b%s%b\n' \
+        "$target_color" \
+        "$target_description" \
+        "$RESET"
+
+    printf '  qBittorrent:      %b%s%b\n' \
+        "$qbit_color" \
+        "$qbit_description" \
+        "$RESET"
+
+    printf '  Backups:          %bNOT LIMITED BY MEDIA POLICY%b\n' \
+        "$GREEN" \
+        "$RESET"
+
+    printf '  Updated:          %b%s%b\n' \
+        "$DIM" \
+        "$UPDATED" \
+        "$RESET"
+
+    if [[ "$MEDIA_BLOCKED" == "1" ]]; then
+        printf '\n%b  !!! MEDIA DOWNLOADS BLOCKED !!!%b\n' \
+            "$RED" \
+            "$RESET"
+        printf '  Both media branches reached their configured limits.\n'
+        printf '  Backup paths remain writable.\n'
+    fi
+
+    printf '\n'
+}
+
+path_row() {
+    local label="$1"
+    local path="$2"
+    local state
+
+    if [[ -d "$path" ]]; then
+        state="${GREEN}READY${RESET}"
+    else
+        state="${RED}MISSING${RESET}"
+    fi
+
+    printf '  %-18s %-42s %b\n' \
+        "$label" \
+        "$path" \
+        "$state"
+}
+
+printf '%bHOMELAB STORAGE STATUS%b  %s\n\n' \
+    "$CYAN" \
+    "$RESET" \
+    "$(date '+%H:%M:%S')"
+
+mount_card "NVMe — System / AppData" "/"
+
+pool_card "mergerfs — Media Pool" "/mnt/storage"
+
+mount_card \
+    "Seagate 2 TB — Pool / Backups" \
+    "/mnt/seagate-2tb"
+
+mount_card \
+    "WD Red 3 TB — Pool / Backups" \
+    "/mnt/wd-red-3tb"
+
+media_policy_card
+
+printf '%bSTORAGE PATHS%b\n' "$CYAN" "$RESET"
+
+path_row "Applications" "/DATA/AppData"
+path_row "Media pool" "/mnt/storage"
+path_row "Seagate data" "/mnt/seagate-2tb/data"
+path_row "WD Red data" "/mnt/wd-red-3tb/data"
+path_row "Seagate backups" "/mnt/seagate-2tb/backups"
+path_row "WD Red backups" "/mnt/wd-red-3tb/backups"
+
+latest_seagate_immich="$(
+    find /mnt/seagate-2tb/backups/immich \
+        -mindepth 1 \
+        -maxdepth 1 \
+        -type d \
+        -printf '%T@ %f\n' \
+        2>/dev/null |
+    sort -nr |
+    head -1 |
+    cut -d' ' -f2-
+)"
+
+latest_wd_immich="$(
+    find /mnt/wd-red-3tb/backups/immich \
+        -mindepth 1 \
+        -maxdepth 1 \
+        -type d \
+        -printf '%T@ %f\n' \
+        2>/dev/null |
+    sort -nr |
+    head -1 |
+    cut -d' ' -f2-
+)"
+
+printf '\n%bLatest Immich backups%b\n' "$DIM" "$RESET"
+printf '  Seagate: %s\n' "${latest_seagate_immich:-None}"
+printf '  WD Red:  %s\n' "${latest_wd_immich:-None}"

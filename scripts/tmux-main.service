@@ -1,0 +1,12 @@
+[Unit]
+Description=Persistent Homelab tmux session
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%h/.local/bin/tmuxagain --ensure --no-attach
+ExecStop=-/usr/bin/tmux kill-session -t main
+
+[Install]
+WantedBy=default.target

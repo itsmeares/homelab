@@ -1,0 +1,422 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 027
+export LC_ALL=C
+
+MODE="${1:---check}"
+
+LIVE="/DATA/AppData/immich/upload"
+DUMP_DIR="$LIVE/backups"
+
+SEAGATE_MOUNT="/mnt/seagate-2tb"
+WD_MOUNT="/mnt/wd-red-3tb"
+
+SEAGATE_ROOT="$SEAGATE_MOUNT/backups/immich"
+WD_ROOT="$WD_MOUNT/backups/immich"
+
+IMMICH_CONTAINER="immich_server"
+
+MIN_DUMP_BYTES=$((50 * 1024 * 1024))
+MIN_FREE_BYTES=$((25 * 1024 * 1024 * 1024))
+
+LOCK_FILE="/run/lock/immich-weekly-backup.lock"
+
+fail() {
+    printf 'ERROR: %s\n' "$*" >&2
+    exit 1
+}
+
+latest_snapshot() {
+    local root="$1"
+    local name
+
+    name="$(
+        find "$root" \
+            -mindepth 1 \
+            -maxdepth 1 \
+            -type d \
+            -name '20??-??-??_??????' \
+            -printf '%f\n' \
+            2>/dev/null |
+        sort |
+        tail -1
+    )"
+
+    if [[ -n "$name" ]]; then
+        printf '%s/%s\n' "$root" "$name"
+    fi
+
+    return 0
+}
+
+latest_dump() {
+    find "$DUMP_DIR" \
+        -maxdepth 1 \
+        -type f \
+        -name '*.sql.gz' \
+        -printf '%T@ %p\n' \
+        2>/dev/null |
+    sort -nr |
+    head -1 |
+    cut -d' ' -f2-
+}
+
+free_bytes() {
+    df -B1 --output=avail "$1" |
+        awk 'NR == 2 { print $1 }'
+}
+
+human_bytes() {
+    numfmt --to=iec-i --suffix=B "$1"
+}
+
+check_environment() {
+    local command_name
+    local mount
+    local free
+    local dump_mtime
+    local dump_day
+    local today
+
+    for command_name in \
+        docker \
+        findmnt \
+        mountpoint \
+        rsync \
+        gzip \
+        sha256sum \
+        flock \
+        numfmt
+    do
+        command -v "$command_name" >/dev/null ||
+            fail "Command not found: $command_name"
+    done
+
+    [[ "$(id -u)" -eq 0 ]] ||
+        fail "Run this script as root."
+
+    [[ -d "$LIVE" ]] ||
+        fail "Immich upload folder not found: $LIVE"
+
+    [[ -d "$DUMP_DIR" ]] ||
+        fail "Immich dump folder not found: $DUMP_DIR"
+
+    for mount in "$SEAGATE_MOUNT" "$WD_MOUNT"; do
+        mountpoint -q "$mount" ||
+            fail "Disk is not mounted: $mount"
+    done
+
+    mkdir -p "$SEAGATE_ROOT" "$WD_ROOT"
+
+    docker inspect "$IMMICH_CONTAINER" >/dev/null 2>&1 ||
+        fail "Container not found: $IMMICH_CONTAINER"
+
+    [[ "$(
+        docker inspect \
+            -f '{{.State.Running}}' \
+            "$IMMICH_CONTAINER"
+    )" == "true" ]] ||
+        fail "$IMMICH_CONTAINER is not running."
+
+    LATEST_DUMP="$(latest_dump)"
+    [[ -n "$LATEST_DUMP" ]] ||
+        fail "No database dump found."
+
+    [[ -f "$LATEST_DUMP" ]] ||
+        fail "Database dump file not found: $LATEST_DUMP"
+
+    (( $(stat -c %s "$LATEST_DUMP") >= MIN_DUMP_BYTES )) ||
+        fail "Database dump is smaller than expected: $LATEST_DUMP"
+
+    dump_mtime="$(stat -c %Y "$LATEST_DUMP")"
+    dump_day="$(date -d "@$dump_mtime" +%F)"
+    today="$(date +%F)"
+
+    [[ "$dump_day" == "$today" ]] ||
+        fail "The newest dump is not from today: $dump_day"
+
+    gzip -t "$LATEST_DUMP" ||
+        fail "The database dump failed the gzip check."
+
+    for mount in "$SEAGATE_MOUNT" "$WD_MOUNT"; do
+        free="$(free_bytes "$mount")"
+
+        (( free >= MIN_FREE_BYTES )) ||
+            fail "$mount has less than 25 GiB free."
+    done
+}
+
+remove_old_snapshots() {
+    local root="$1"
+    local keep_name="$2"
+    local directory
+    local name
+
+    while IFS= read -r directory; do
+        name="$(basename "$directory")"
+
+        if [[ "$name" != "$keep_name" ]]; then
+            rm -rf -- "$directory"
+        fi
+    done < <(
+        find "$root" \
+            -mindepth 1 \
+            -maxdepth 1 \
+            -type d \
+            -name '20??-??-??_??????' \
+            -print
+    )
+}
+
+verify_tree_metadata() {
+    local source="$1"
+    local destination="$2"
+    local output
+
+    output="$(mktemp)"
+
+    if ! rsync \
+        -aHAXn \
+        --delete \
+        --numeric-ids \
+        --itemize-changes \
+        "$source/" \
+        "$destination/" \
+        >"$output"
+    then
+        rm -f "$output"
+        return 1
+    fi
+
+    if [[ -s "$output" ]]; then
+        cat "$output" >&2
+        rm -f "$output"
+        return 1
+    fi
+
+    rm -f "$output"
+}
+
+check_environment
+
+SEAGATE_OLD="$(latest_snapshot "$SEAGATE_ROOT")"
+WD_OLD="$(latest_snapshot "$WD_ROOT")"
+
+printf '===== IMMICH WEEKLY BACKUP CHECK =====\n'
+printf 'Live data:        %s\n' "$LIVE"
+printf 'Database dump:    %s\n' "$LATEST_DUMP"
+printf 'Dump size:        %s\n' \
+    "$(human_bytes "$(stat -c %s "$LATEST_DUMP")")"
+printf 'Seagate snapshot: %s\n' "${SEAGATE_OLD:-None}"
+printf 'WD Red snapshot:  %s\n' "${WD_OLD:-None}"
+printf 'Seagate free:     %s\n' \
+    "$(human_bytes "$(free_bytes "$SEAGATE_MOUNT")")"
+printf 'WD Red free:      %s\n' \
+    "$(human_bytes "$(free_bytes "$WD_MOUNT")")"
+
+if [[ "$MODE" == "--check" ]]; then
+    printf 'Result:            CHECK PASSED\n'
+    exit 0
+fi
+
+[[ "$MODE" == "--run" ]] ||
+    fail "Usage: $0 --check or $0 --run"
+
+exec 9>"$LOCK_FILE"
+flock -n 9 ||
+    fail "Another Immich backup is already running."
+
+STAMP="$(date +%Y-%m-%d_%H%M%S)"
+
+SEAGATE_STAGE="$SEAGATE_ROOT/.incoming-$STAMP"
+SEAGATE_FINAL="$SEAGATE_ROOT/$STAMP"
+
+WD_STAGE="$WD_ROOT/.incoming-$STAMP"
+WD_FINAL="$WD_ROOT/$STAMP"
+
+IMMICH_STOPPED=0
+
+cleanup() {
+    local exit_code=$?
+
+    trap - EXIT INT TERM
+
+    if (( IMMICH_STOPPED == 1 )); then
+        docker start "$IMMICH_CONTAINER" >/dev/null 2>&1 || true
+    fi
+
+    if (( exit_code != 0 )); then
+        logger -t immich-weekly-backup \
+            "Backup failed; the existing snapshots were kept."
+    fi
+
+    exit "$exit_code"
+}
+
+trap cleanup EXIT INT TERM
+
+find "$SEAGATE_ROOT" "$WD_ROOT" \
+    -mindepth 1 \
+    -maxdepth 1 \
+    -type d \
+    -name '.incoming-*' \
+    -mtime +1 \
+    -exec rm -rf -- {} +
+
+mkdir -p "$SEAGATE_STAGE/upload"
+
+SEAGATE_LINK_ARGS=()
+
+if [[ -n "$SEAGATE_OLD" && -d "$SEAGATE_OLD/upload" ]]; then
+    SEAGATE_LINK_ARGS=(
+        "--link-dest=$SEAGATE_OLD/upload"
+    )
+fi
+
+printf '\n===== SEAGATE FIRST SYNC =====\n'
+
+rsync \
+    -aHAX \
+    --delete \
+    --partial \
+    --numeric-ids \
+    --info=stats2 \
+    "${SEAGATE_LINK_ARGS[@]}" \
+    "$LIVE/" \
+    "$SEAGATE_STAGE/upload/"
+
+printf '\n===== STOPPING IMMICH SERVER =====\n'
+
+docker stop --timeout 120 "$IMMICH_CONTAINER"
+IMMICH_STOPPED=1
+
+printf '\n===== SEAGATE FINAL SYNC =====\n'
+
+rsync \
+    -aHAX \
+    --delete \
+    --partial \
+    --numeric-ids \
+    --info=stats2 \
+    "${SEAGATE_LINK_ARGS[@]}" \
+    "$LIVE/" \
+    "$SEAGATE_STAGE/upload/"
+
+verify_tree_metadata \
+    "$LIVE" \
+    "$SEAGATE_STAGE/upload" ||
+    fail "The final Seagate sync check failed."
+
+DUMP_RELATIVE="${LATEST_DUMP#"$LIVE"/}"
+SEAGATE_DUMP="$SEAGATE_STAGE/upload/$DUMP_RELATIVE"
+
+[[ -f "$SEAGATE_DUMP" ]] ||
+    fail "The database dump is missing from the Seagate snapshot."
+
+gzip -t "$SEAGATE_DUMP" ||
+    fail "The database dump check failed on the Seagate snapshot."
+
+SOURCE_DUMP_SHA="$(
+    sha256sum "$LATEST_DUMP" |
+        awk '{print $1}'
+)"
+
+SEAGATE_DUMP_SHA="$(
+    sha256sum "$SEAGATE_DUMP" |
+        awk '{print $1}'
+)"
+
+[[ "$SOURCE_DUMP_SHA" == "$SEAGATE_DUMP_SHA" ]] ||
+    fail "The Seagate database dump checksum does not match."
+
+cat >"$SEAGATE_STAGE/SNAPSHOT.txt" <<MANIFEST
+Created: $(date --iso-8601=seconds)
+Source: $LIVE
+Database dump: $DUMP_RELATIVE
+Database SHA256: $SOURCE_DUMP_SHA
+Immich container: $IMMICH_CONTAINER
+MANIFEST
+
+sync
+
+docker start "$IMMICH_CONTAINER" >/dev/null
+IMMICH_STOPPED=0
+
+mv -- "$SEAGATE_STAGE" "$SEAGATE_FINAL"
+remove_old_snapshots "$SEAGATE_ROOT" "$STAMP"
+
+printf '\n===== SEAGATE DONE =====\n'
+printf 'Snapshot: %s\n' "$SEAGATE_FINAL"
+
+mkdir -p "$WD_STAGE"
+
+WD_LINK_ARGS=()
+
+if [[ -n "$WD_OLD" && -d "$WD_OLD" ]]; then
+    WD_LINK_ARGS=(
+        "--link-dest=$WD_OLD"
+    )
+fi
+
+printf '\n===== WD RED SYNC =====\n'
+
+rsync \
+    -aHAX \
+    --delete \
+    --partial \
+    --numeric-ids \
+    --info=stats2 \
+    "${WD_LINK_ARGS[@]}" \
+    "$SEAGATE_FINAL/" \
+    "$WD_STAGE/"
+
+printf '\n===== WD RED CHECKSUM CHECK =====\n'
+
+VERIFY_OUTPUT="$(mktemp)"
+
+if ! rsync \
+    -aHAXnc \
+    --delete \
+    --numeric-ids \
+    --itemize-changes \
+    "$SEAGATE_FINAL/" \
+    "$WD_STAGE/" \
+    >"$VERIFY_OUTPUT"
+then
+    rm -f "$VERIFY_OUTPUT"
+    fail "Could not run the WD Red checksum check."
+fi
+
+if [[ -s "$VERIFY_OUTPUT" ]]; then
+    cat "$VERIFY_OUTPUT" >&2
+    rm -f "$VERIFY_OUTPUT"
+    fail "The WD Red snapshot does not match Seagate."
+fi
+
+rm -f "$VERIFY_OUTPUT"
+
+WD_DUMP="$WD_STAGE/upload/$DUMP_RELATIVE"
+
+gzip -t "$WD_DUMP" ||
+    fail "The database dump check failed on the WD Red snapshot."
+
+WD_DUMP_SHA="$(
+    sha256sum "$WD_DUMP" |
+        awk '{print $1}'
+)"
+
+[[ "$SOURCE_DUMP_SHA" == "$WD_DUMP_SHA" ]] ||
+    fail "The WD Red database dump checksum does not match."
+
+sync
+
+mv -- "$WD_STAGE" "$WD_FINAL"
+remove_old_snapshots "$WD_ROOT" "$STAMP"
+
+logger -t immich-weekly-backup \
+    "Immich backup finished: $STAMP"
+
+printf '\n===== IMMICH BACKUP DONE =====\n'
+printf 'Seagate: %s\n' "$SEAGATE_FINAL"
+printf 'WD Red:  %s\n' "$WD_FINAL"
+printf 'Dump:    %s\n' "$DUMP_RELATIVE"

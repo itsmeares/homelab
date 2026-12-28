@@ -1,0 +1,9 @@
+[Unit]
+Description=Generate Dynacat storage details
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dynacat-storage-sync
+Nice=19
+IOSchedulingClass=idle

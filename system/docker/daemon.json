@@ -1,0 +1,9 @@
+{
+  "live-restore": true,
+  "builder": {
+    "gc": {
+      "enabled": true,
+      "defaultKeepStorage": "20GB"
+    }
+  }
+}

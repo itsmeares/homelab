@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+OUTPUT = Path(
+    "/DATA/AppData/dynacat/assets/storage-details.json"
+)
+
+
+def directory_size(path: str) -> int:
+    if not os.path.exists(path):
+        return 0
+
+    try:
+        result = subprocess.run(
+            ["du", "-sbx", "--", path],
+            # du exits 1 when a file vanishes mid-scan but still prints the total
+            capture_output=True,
+            text=True,
+        )
+
+        return int(result.stdout.split()[0])
+    except Exception:
+        return 0
+
+
+def human_size(size: int) -> str:
+    value = float(size)
+
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            if unit in ("GB", "TB"):
+                return f"{value:.1f} {unit}"
+
+            return f"{value:.0f} {unit}"
+
+        value /= 1024
+
+    return f"{size} B"
+
+
+def prepare_items(
+    items: list[dict],
+    disk_total: int,
+) -> list[dict]:
+    result = []
+
+    for item in items:
+        size = max(int(item["bytes"]), 0)
+
+        if size == 0:
+            continue
+
+        result.append(
+            {
+                "name": item["name"],
+                "bytes": size,
+                "human": human_size(size),
+                "percent_of_disk": round(
+                    size / disk_total * 100,
+                    1,
+                ) if disk_total else 0,
+            }
+        )
+
+    result.sort(
+        key=lambda item: item["bytes"],
+        reverse=True,
+    )
+
+    return result
+
+
+def disk_payload(
+    name: str,
+    mountpoint: str,
+    items: list[dict],
+) -> dict:
+    usage = shutil.disk_usage(mountpoint)
+
+    return {
+        "name": name,
+        "mountpoint": mountpoint,
+        "total": usage.total,
+        "used": usage.used,
+        "free": usage.free,
+        "total_human": human_size(usage.total),
+        "used_human": human_size(usage.used),
+        "free_human": human_size(usage.free),
+        "percent_used": round(
+            usage.used / usage.total * 100
+        ) if usage.total else 0,
+        "items": prepare_items(
+            items,
+            usage.total,
+        ),
+    }
+
+
+# Origin 1TB
+origin_media = directory_size("/DATA/Media")
+origin_downloads = directory_size("/DATA/Downloads")
+
+origin_immich = directory_size(
+    "/DATA/AppData/immich"
+)
+
+origin_staaash_library = directory_size(
+    "/DATA/Staaash"
+)
+
+origin_staaash_database = directory_size(
+    "/DATA/AppData/staaash/postgres"
+)
+
+origin_staaash = (
+    origin_staaash_library
+    + origin_staaash_database
+)
+
+origin_appdata = directory_size("/DATA/AppData")
+origin_docker = (
+    directory_size("/var/lib/docker")
+    + directory_size("/var/lib/containerd")
+)
+
+origin_other_appdata = max(
+    origin_appdata
+    - origin_immich
+    - origin_staaash_database,
+    0,
+)
+
+origin_usage = shutil.disk_usage("/")
+
+origin_known = (
+    origin_media
+    + origin_downloads
+    + origin_appdata
+    + origin_staaash_library
+    + origin_docker
+)
+
+origin_system_other = max(
+    origin_usage.used - origin_known,
+    0,
+)
+
+origin_items = [
+    {"name": "Immich", "bytes": origin_immich},
+    {"name": "Media", "bytes": origin_media},
+    {"name": "Docker", "bytes": origin_docker},
+    {
+        "name": "Other AppData",
+        "bytes": origin_other_appdata,
+    },
+    {"name": "Staaash", "bytes": origin_staaash},
+    {
+        "name": "System & Other",
+        "bytes": origin_system_other,
+    },
+    {
+        "name": "Downloads",
+        "bytes": origin_downloads,
+    },
+]
+
+
+# Seagate 2TB
+seagate_root = "/mnt/seagate-2tb"
+
+seagate_movies = directory_size(
+    f"{seagate_root}/data/media/movies"
+)
+
+seagate_tv = directory_size(
+    f"{seagate_root}/data/media/tv"
+)
+
+seagate_music = directory_size(
+    f"{seagate_root}/data/media/music"
+)
+
+seagate_torrents = directory_size(
+    f"{seagate_root}/data/torrents"
+)
+
+seagate_manual = directory_size(
+    f"{seagate_root}/data/manual"
+)
+
+seagate_backups = directory_size(
+    f"{seagate_root}/backups"
+)
+
+seagate_immich_backup = directory_size(
+    f"{seagate_root}/backups/immich"
+)
+
+seagate_crafty_backup = directory_size(
+    f"{seagate_root}/backups/crafty"
+)
+
+seagate_rest_backups = max(
+    seagate_backups
+    - seagate_immich_backup
+    - seagate_crafty_backup,
+    0,
+)
+
+seagate_usage = shutil.disk_usage(seagate_root)
+
+seagate_known = (
+    seagate_movies
+    + seagate_tv
+    + seagate_music
+    + seagate_torrents
+    + seagate_manual
+    + seagate_backups
+)
+
+seagate_other = max(
+    seagate_usage.used - seagate_known,
+    0,
+)
+
+seagate_items = [
+    {"name": "Movies", "bytes": seagate_movies},
+    {"name": "TV Shows", "bytes": seagate_tv},
+    {"name": "Music", "bytes": seagate_music},
+    {"name": "Torrents", "bytes": seagate_torrents},
+    {"name": "Manual", "bytes": seagate_manual},
+    {
+        "name": "Immich Backup",
+        "bytes": seagate_immich_backup,
+    },
+    {
+        "name": "Crafty Backup",
+        "bytes": seagate_crafty_backup,
+    },
+    {
+        "name": "Rest of Backups",
+        "bytes": seagate_rest_backups,
+    },
+    {
+        "name": "Other & System",
+        "bytes": seagate_other,
+    },
+]
+
+
+
+# WD Red 3TB
+wd_root = "/mnt/wd-red-3tb"
+
+wd_movies = directory_size(
+    f"{wd_root}/data/media/movies"
+)
+
+wd_tv = directory_size(
+    f"{wd_root}/data/media/tv"
+)
+
+wd_music = directory_size(
+    f"{wd_root}/data/media/music"
+)
+
+wd_torrents = directory_size(
+    f"{wd_root}/data/torrents"
+)
+
+wd_manual = directory_size(
+    f"{wd_root}/data/manual"
+)
+
+wd_backups = directory_size(
+    f"{wd_root}/backups"
+)
+
+wd_immich_backup = directory_size(
+    f"{wd_root}/backups/immich"
+)
+
+wd_crafty_backup = directory_size(
+    f"{wd_root}/backups/crafty"
+)
+
+wd_rest_backups = max(
+    wd_backups
+    - wd_immich_backup
+    - wd_crafty_backup,
+    0,
+)
+
+wd_usage = shutil.disk_usage(wd_root)
+
+wd_known = (
+    wd_movies
+    + wd_tv
+    + wd_music
+    + wd_torrents
+    + wd_manual
+    + wd_backups
+)
+
+wd_other = max(
+    wd_usage.used - wd_known,
+    0,
+)
+
+wd_items = [
+    {"name": "Movies", "bytes": wd_movies},
+    {"name": "TV Shows", "bytes": wd_tv},
+    {"name": "Music", "bytes": wd_music},
+    {"name": "Torrents", "bytes": wd_torrents},
+    {"name": "Manual", "bytes": wd_manual},
+    {
+        "name": "Immich Backup",
+        "bytes": wd_immich_backup,
+    },
+    {
+        "name": "Crafty Backup",
+        "bytes": wd_crafty_backup,
+    },
+    {
+        "name": "Rest of Backups",
+        "bytes": wd_rest_backups,
+    },
+    {
+        "name": "Other & System",
+        "bytes": wd_other,
+    },
+]
+
+payload = {
+    "updated_at": int(time.time()),
+    "disks": [
+        disk_payload(
+            "Origin 1TB",
+            "/",
+            origin_items,
+        ),
+        disk_payload(
+            "Seagate 2TB",
+            seagate_root,
+            seagate_items,
+        ),
+        disk_payload(
+            "WD Red 3TB",
+            wd_root,
+            wd_items,
+        ),
+    ],
+}
+
+OUTPUT.parent.mkdir(
+    parents=True,
+    exist_ok=True,
+)
+
+temporary = OUTPUT.with_suffix(".json.tmp")
+
+temporary.write_text(
+    json.dumps(
+        payload,
+        indent=2,
+        ensure_ascii=False,
+    )
+    + "\n"
+)
+
+os.chmod(temporary, 0o644)
+os.replace(temporary, OUTPUT)

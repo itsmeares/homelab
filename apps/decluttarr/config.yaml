@@ -1,0 +1,30 @@
+general:
+  log_level: INFO
+  test_run: false
+  timer: 10
+  protected_tag: "Keep"
+
+jobs:
+  remove_stalled:
+    max_strikes: 36
+
+  remove_metadata_missing:
+    max_strikes: 6
+
+  remove_failed_downloads:
+
+instances:
+  sonarr:
+    - base_url: "http://host.docker.internal:8989"
+      api_key: !ENV SONARR_API_KEY
+
+  radarr:
+    - base_url: "http://host.docker.internal:7878"
+      api_key: !ENV RADARR_API_KEY
+
+download_clients:
+  qbittorrent:
+    - base_url: "http://host.docker.internal:8081"
+      username: !ENV QBIT_USERNAME
+      password: !ENV QBIT_PASSWORD
+      name: "qBittorrent"

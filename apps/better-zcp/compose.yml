@@ -1,0 +1,31 @@
+services:
+  panel:
+    image: ghcr.io/itsmeares/better-zcp:3.0.0-rc3
+    container_name: better-zcp-panel
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3005/api/health').then(async r => { const b = await r.json(); process.exit(r.ok && b.status === 'ok' && b.panelVersion ? 0 : 1); }).catch(() => process.exit(1))"]
+    # Preserve the host's existing Project Zomboid and RCON ports.
+    network_mode: host
+    environment:
+      NODE_ENV: production
+      PANEL_IMAGE_TAG: latest
+      PORT: "3005"
+      PUID: "994"
+      PGID: "979"
+      PANEL_DOCKER_CONTROL_ENABLED: "false"
+      TRUST_PROXY: "false"
+      CORS_ORIGINS: ""
+    volumes:
+      - panel-data:/app/data
+      - panel-logs:/app/logs
+      - /opt/zomboid-panel/data/pzserver:/opt/zomboid-panel/data/pzserver
+      - /opt/zomboid-panel/data/pzserver_Data:/opt/zomboid-panel/data/pzserver_Data
+      - /opt/zomboid-panel/data/pzserver-sapwf:/opt/zomboid-panel/data/pzserver-sapwf
+      - /opt/zomboid-panel/data/pzserver-sapwf_Data:/opt/zomboid-panel/data/pzserver-sapwf_Data
+
+volumes:
+  panel-data:
+    name: better-zcp-panel-data
+  panel-logs:
+    name: better-zcp-panel-logs

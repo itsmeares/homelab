@@ -1,0 +1,14 @@
+name: adguard-home
+
+services:
+  adguard-home:
+    image: adguard/adguardhome:v1.0.3
+    container_name: adguard-home
+    ports:
+      - 53:53/tcp
+      - 53:53/udp
+      - 3002:80
+    volumes:
+      - /DATA/AppData/adguard-home/data/work:/opt/adguardhome/work
+      - /DATA/AppData/adguard-home/data/conf:/opt/adguardhome/conf
+    restart: unless-stopped

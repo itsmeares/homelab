@@ -1,0 +1,6 @@
+[Unit]
+Description=Refresh the Apple Music web token for multi-scrobbler
+[Service]
+Type=oneshot
+EnvironmentFile=/DATA/AppData/koito/.env
+ExecStart=/usr/bin/python3 /DATA/homelab/apps/koito/scripts/scrobble-ops.py config

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode="rebuild"
+attach=1
+
+for arg in "$@"; do
+  case "$arg" in
+    --ensure)
+      mode="ensure"
+      ;;
+    --no-attach)
+      attach=0
+      ;;
+    *)
+      echo "Usage: tmuxagain [--ensure] [--no-attach]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+create_layout() {
+  local session="$1"
+
+  tmux new-session -d -s "$session" -n shell
+
+  # If tmux started counting at 0, move the first window to 1.
+  tmux move-window -s "$session:0" -t "$session:1" 2>/dev/null || true
+
+  tmux set-option -t "$session" base-index 1
+  tmux set-window-option -t "$session" pane-base-index 1
+  tmux set-option -t "$session" renumber-windows on
+  tmux set-option -t "$session" mouse on
+
+  if command -v btop >/dev/null 2>&1; then
+    tmux new-window -d -t "$session:" -n btop \
+      "exec $(command -v btop)"
+  else
+    tmux new-window -d -t "$session:" -n btop \
+      "printf 'btop not found\n'; exec bash"
+  fi
+
+  tmux new-window -d -t "$session:" -n docker \
+    "exec $HOME/.local/bin/homelab-docker-view"
+
+  if [[ -x "$HOME/.local/bin/homelab-ports" ]]; then
+    tmux new-window -d -t "$session:" -n ports \
+      "exec $HOME/.local/bin/homelab-ports-view"
+  else
+    tmux new-window -d -t "$session:" -n ports \
+      "printf 'homelab-ports not found\n'; exec bash"
+  fi
+
+  tmux new-window -d -t "$session:" -n storage \
+    "exec $HOME/.local/bin/homelab-storage-view"
+
+  if [[ -x "$HOME/.local/bin/homelab-health" ]]; then
+    tmux new-window -d -t "$session:" -n health \
+      "exec $HOME/.local/bin/homelab-health"
+  else
+    tmux new-window -d -t "$session:" -n health \
+      "printf 'homelab-health not found\n'; exec bash"
+  fi
+
+  tmux select-window -t "$session:1"
+}
+
+if [[ "$mode" == "ensure" ]]; then
+  if tmux has-session -t main 2>/dev/null; then
+    exit 0
+  fi
+
+  create_layout main
+  exit 0
+fi
+
+new_session="main-build-$$"
+old_session=""
+current_session=""
+
+if [[ -n "${TMUX:-}" ]]; then
+  current_session="$(tmux display-message -p '#S' 2>/dev/null || true)"
+fi
+
+create_layout "$new_session"
+
+if tmux has-session -t main 2>/dev/null; then
+  old_session="main-old-$$"
+  tmux rename-session -t main "$old_session"
+fi
+
+tmux rename-session -t "$new_session" main
+tmux select-window -t main:1
+
+# When run from inside the current main session,
+# move the user to the new session first, then remove the old one.
+if [[ "$current_session" == "main" ]]; then
+  tmux switch-client -t main
+
+  if [[ -n "$old_session" ]]; then
+    nohup sh -c \
+      "sleep 1; tmux kill-session -t '$old_session' 2>/dev/null || true" \
+      >/dev/null 2>&1 &
+  fi
+
+  exit 0
+fi
+
+if [[ -n "$old_session" ]]; then
+  tmux kill-session -t "$old_session" 2>/dev/null || true
+fi
+
+if (( attach == 1 )) && [[ -z "${TMUX:-}" ]] && [[ -t 0 ]] && [[ -t 1 ]]; then
+  exec tmux attach-session -t main
+fi

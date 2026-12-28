@@ -1,0 +1,8 @@
+[Unit]
+Description=Back up Koito to /DATA/AppData/Backups/koito
+[Timer]
+OnCalendar=*-*-* 03:30
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

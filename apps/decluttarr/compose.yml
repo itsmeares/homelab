@@ -1,0 +1,53 @@
+services:
+  decluttarr:
+    image: ghcr.io/manimatter/decluttarr:v2.2.0
+    container_name: decluttarr
+    restart: unless-stopped
+
+    env_file:
+      - /DATA/AppData/decluttarr/.env
+
+    environment:
+      TZ: Europe/London
+      PUID: "1000"
+      PGID: "1000"
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    volumes:
+      - ./config.yaml:/app/config/config.yaml:ro
+      - /DATA/AppData/decluttarr/logs:/app/logs
+
+  bad-file-guard:
+    image: ghcr.io/manimatter/decluttarr:v2.2.0
+    container_name: decluttarr-bad-file-guard
+    restart: unless-stopped
+
+    env_file:
+      - /DATA/AppData/decluttarr/.env
+
+    environment:
+      BAD_FILE_GUARD_TEST_RUN: "false"
+      BAD_FILE_GUARD_PROTECTED_TAG: "Keep"
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    volumes:
+      - ./bad_file_guard.py:/app/bad_file_guard.py:ro
+
+    entrypoint:
+      - /bin/sh
+      - -c
+
+    command:
+      - |
+        while true; do
+          if python /app/bad_file_guard.py; then
+            sleep 30
+          else
+            echo "Guard failed; retrying in 5 minutes"
+            sleep 300
+          fi
+        done

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+
+exec "$HOME/.local/bin/homelab-live-view" \
+    5 \
+    "$HOME/.local/bin/homelab-storage-status"

@@ -1,0 +1,160 @@
+name: cfx-server-docker
+services:
+    cfx-server:
+        cpu_shares: 90
+        command: []
+        container_name: cfx-server-enhanced
+        depends_on:
+            mariadb:
+                condition: service_healthy
+                required: true
+        deploy:
+            resources:
+                limits:
+                    memory: "30947672064"
+        environment:
+            TXHOST_DATA_PATH: /txData
+            TXHOST_FXS_PORT: "30120"
+            TXHOST_GAME_NAME: fivem
+            TXHOST_INTERFACE: 0.0.0.0
+            TXHOST_TXA_PORT: "40120"
+        hostname: cfx-server-enhanced
+        image: ghcr.io/itsmeares/cfx-server-docker:182-ea
+        labels:
+            icon: https://avatars.githubusercontent.com/u/25160833?s=200&v=4
+        networks:
+            default: null
+        ports:
+            - target: 30120
+              published: "30120"
+              protocol: tcp
+            - target: 30120
+              published: "30120"
+              protocol: udp
+            - target: 40120
+              published: "40120"
+              protocol: tcp
+        restart: unless-stopped
+        security_opt:
+            - seccomp=/DATA/homelab/apps/cfx-server-docker/seccomp.json
+        stdin_open: true
+        tty: true
+        volumes:
+            - type: bind
+              source: /DATA/AppData/cfx-server-docker/txData
+              target: /txData
+    dbgate:
+        cpu_shares: 90
+        command: []
+        container_name: cfx-server-dbgate
+        depends_on:
+            mariadb:
+                condition: service_healthy
+                required: true
+        deploy:
+            resources:
+                limits:
+                    memory: "30947672064"
+        environment:
+            CONNECTIONS: rsframework
+            DATABASE_rsframework: rs_framework
+            ENGINE_rsframework: mariadb@dbgate-plugin-mysql
+            LABEL_rsframework: RS Framework MariaDB
+            LANGUAGE: en
+            PORT_rsframework: "3306"
+            SERVER_rsframework: mariadb
+            SINGLE_CONNECTION: rsframework
+            SINGLE_DATABASE: rs_framework
+            TOKEN_LIFETIME: 30d
+            USER_rsframework: rs_framework
+        env_file:
+            - /DATA/AppData/cfx-server-docker/secrets/dbgate.env
+        hostname: cfx-server-dbgate
+        image: dbgate/dbgate:7.4.0-alpine
+        labels:
+            icon: https://avatars.githubusercontent.com/u/25160833?s=200&v=4
+        networks:
+            default: null
+        ports:
+            - host_ip: ${LAN_IP}
+              target: 3000
+              published: "3007"
+              protocol: tcp
+        restart: unless-stopped
+        volumes:
+            - type: bind
+              source: /DATA/AppData/cfx-server-docker/dbgate
+              target: /root/.dbgate
+    mariadb:
+        cpu_shares: 90
+        command: []
+        container_name: cfx-server-mariadb
+        deploy:
+            resources:
+                limits:
+                    memory: "30947672064"
+        environment:
+            MARIADB_DATABASE: rs_framework
+            MARIADB_USER: rs_framework
+        env_file:
+            - /DATA/AppData/cfx-server-docker/secrets/mariadb.env
+        hostname: cfx-server-mariadb
+        healthcheck:
+            test:
+                - CMD
+                - healthcheck.sh
+                - --connect
+                - --innodb_initialized
+            timeout: 5s
+            interval: 10s
+            retries: 10
+            start_period: 30s
+        image: mariadb:12.3.4
+        labels:
+            icon: https://avatars.githubusercontent.com/u/25160833?s=200&v=4
+        networks:
+            default: null
+        restart: unless-stopped
+        volumes:
+            - type: bind
+              source: /DATA/AppData/cfx-server-docker/mariadb
+              target: /var/lib/mysql
+    sftp:
+        cpu_shares: 90
+        command: []
+        container_name: cfx-server-sftp
+        deploy:
+            resources:
+                limits:
+                    memory: "30947672064"
+        environment:
+            LOG_STDOUT: "true"
+            PASSWORD_ACCESS: "true"
+            PGID: "1000"
+            PUID: "1000"
+            SUDO_ACCESS: "false"
+            TZ: Europe/London
+            USER_NAME: fivem
+        env_file:
+            - /DATA/AppData/cfx-server-docker/secrets/sftp.env
+        hostname: cfx-server-sftp
+        image: lscr.io/linuxserver/openssh-server:10.3_p1-r2-ls248
+        labels:
+            icon: https://avatars.githubusercontent.com/u/25160833?s=200&v=4
+        networks:
+            default: null
+        ports:
+            - target: 2222
+              published: "2222"
+              protocol: tcp
+        restart: unless-stopped
+        volumes:
+            - type: bind
+              source: /DATA/AppData/cfx-server-docker/ssh
+              target: /config
+            - type: bind
+              source: /DATA/AppData/cfx-server-docker/txData
+              target: /server
+networks:
+    default:
+        name: cfx-server-docker_default

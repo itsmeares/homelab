@@ -1,0 +1,8 @@
+[Unit]
+Description=Alert on Signal when multi-scrobbler stops recording
+[Timer]
+OnCalendar=*:0/10
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

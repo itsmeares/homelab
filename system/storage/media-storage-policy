@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+POOL="/mnt/storage"
+
+SEAGATE_MOUNT="/mnt/seagate-2tb"
+WD_MOUNT="/mnt/wd-red-3tb"
+
+SEAGATE_BRANCH="$SEAGATE_MOUNT/data"
+WD_BRANCH="$WD_MOUNT/data"
+
+SEAGATE_CLOSE=85
+SEAGATE_OPEN=83
+
+WD_CLOSE=90
+WD_OPEN=88
+
+QBIT="linuxserver-qbittorrent-app-1"
+
+STATE_DIR="/var/lib/homelab/media-storage-policy"
+STATE_FILE="$STATE_DIR/state"
+QBIT_MARKER="$STATE_DIR/qbittorrent-stopped-by-policy"
+
+RUNTIME_DIR="/run/homelab"
+RUNTIME_FILE="$RUNTIME_DIR/media-storage-policy"
+
+mkdir -p "$STATE_DIR" "$RUNTIME_DIR"
+
+exec 9>/run/lock/media-storage-policy.lock
+flock -n 9 || exit 0
+
+for MOUNT in "$SEAGATE_MOUNT" "$WD_MOUNT" "$POOL"; do
+    if ! mountpoint -q "$MOUNT"; then
+        echo "ERROR: $MOUNT is not mounted." >&2
+        exit 1
+    fi
+done
+
+if [[ "$(findmnt -n -o FSTYPE -T "$POOL")" != "fuse.mergerfs" ]]; then
+    echo "ERROR: $POOL is not a mergerfs mount." >&2
+    exit 1
+fi
+
+disk_percent() {
+    df --output=pcent "$1" |
+        awk 'NR == 2 {
+            gsub(/%/, "", $1)
+            print $1
+        }'
+}
+
+SEAGATE_PERCENT="$(disk_percent "$SEAGATE_MOUNT")"
+WD_PERCENT="$(disk_percent "$WD_MOUNT")"
+
+SEAGATE_MODE=""
+WD_MODE=""
+
+if [[ -r "$STATE_FILE" ]]; then
+    # Only root writes this file.
+    # shellcheck disable=SC1090
+    source "$STATE_FILE"
+fi
+
+case "$SEAGATE_MODE" in
+    RW|NC) ;;
+    *)
+        if (( SEAGATE_PERCENT >= SEAGATE_CLOSE )); then
+            SEAGATE_MODE="NC"
+        else
+            SEAGATE_MODE="RW"
+        fi
+        ;;
+esac
+
+case "$WD_MODE" in
+    RW|NC) ;;
+    *)
+        if (( WD_PERCENT >= WD_CLOSE )); then
+            WD_MODE="NC"
+        else
+            WD_MODE="RW"
+        fi
+        ;;
+esac
+
+if [[ "$SEAGATE_MODE" == "RW" ]] &&
+   (( SEAGATE_PERCENT >= SEAGATE_CLOSE )); then
+    SEAGATE_MODE="NC"
+elif [[ "$SEAGATE_MODE" == "NC" ]] &&
+     (( SEAGATE_PERCENT <= SEAGATE_OPEN )); then
+    SEAGATE_MODE="RW"
+fi
+
+if [[ "$WD_MODE" == "RW" ]] &&
+   (( WD_PERCENT >= WD_CLOSE )); then
+    WD_MODE="NC"
+elif [[ "$WD_MODE" == "NC" ]] &&
+     (( WD_PERCENT <= WD_OPEN )); then
+    WD_MODE="RW"
+fi
+
+setfattr \
+    -n user.mergerfs.branches \
+    -v "$SEAGATE_BRANCH=$SEAGATE_MODE:$WD_BRANCH=$WD_MODE" \
+    "$POOL/.mergerfs"
+
+MEDIA_BLOCKED=0
+QBIT_STATE="missing"
+
+if [[ "$SEAGATE_MODE" == "NC" && "$WD_MODE" == "NC" ]]; then
+    MEDIA_BLOCKED=1
+
+    if docker inspect "$QBIT" >/dev/null 2>&1; then
+        if [[ "$(docker inspect -f '{{.State.Running}}' "$QBIT")" == "true" ]]; then
+            docker stop "$QBIT" >/dev/null
+            touch "$QBIT_MARKER"
+            logger -t media-storage-policy \
+                "Both media disks are over their limit; qBittorrent stopped."
+        fi
+    fi
+else
+    if [[ -f "$QBIT_MARKER" ]]; then
+        if docker inspect "$QBIT" >/dev/null 2>&1; then
+            docker start "$QBIT" >/dev/null
+            logger -t media-storage-policy \
+                "A media disk has room again; qBittorrent started."
+        fi
+
+        rm -f "$QBIT_MARKER"
+    fi
+fi
+
+if docker inspect "$QBIT" >/dev/null 2>&1; then
+    if [[ "$(docker inspect -f '{{.State.Running}}' "$QBIT")" == "true" ]]; then
+        QBIT_STATE="running"
+    elif [[ -f "$QBIT_MARKER" ]]; then
+        QBIT_STATE="stopped-by-policy"
+    else
+        QBIT_STATE="stopped-manually"
+    fi
+fi
+
+STATE_TMP="$(mktemp "$STATE_DIR/state.XXXXXX")"
+
+cat >"$STATE_TMP" <<STATE
+SEAGATE_MODE=$SEAGATE_MODE
+WD_MODE=$WD_MODE
+STATE
+
+chmod 0644 "$STATE_TMP"
+mv "$STATE_TMP" "$STATE_FILE"
+
+RUNTIME_TMP="$(mktemp "$RUNTIME_DIR/media-storage-policy.XXXXXX")"
+
+cat >"$RUNTIME_TMP" <<RUNTIME
+SEAGATE_PERCENT=$SEAGATE_PERCENT
+SEAGATE_MODE=$SEAGATE_MODE
+SEAGATE_CLOSE=$SEAGATE_CLOSE
+SEAGATE_OPEN=$SEAGATE_OPEN
+WD_PERCENT=$WD_PERCENT
+WD_MODE=$WD_MODE
+WD_CLOSE=$WD_CLOSE
+WD_OPEN=$WD_OPEN
+MEDIA_BLOCKED=$MEDIA_BLOCKED
+QBIT_STATE=$QBIT_STATE
+UPDATED=$(date --iso-8601=seconds)
+RUNTIME
+
+chmod 0644 "$RUNTIME_TMP"
+mv "$RUNTIME_TMP" "$RUNTIME_FILE"

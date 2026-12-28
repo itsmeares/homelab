@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh Dynacat Steam specials
+
+[Timer]
+OnActiveSec=6h
+OnUnitActiveSec=6h
+RandomizedDelaySec=10m
+Persistent=true
+Unit=dynacat-steam-specials.service
+
+[Install]
+WantedBy=timers.target

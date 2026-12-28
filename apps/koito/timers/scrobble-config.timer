@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh the Apple Music web token for multi-scrobbler
+[Timer]
+OnCalendar=Mon 04:10
+Persistent=true
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh Steam wishlist deals for Dynacat
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/dynacat-steam-wishlist-sync
+Nice=10

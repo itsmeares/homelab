@@ -1,0 +1,31 @@
+name: scrutiny
+
+services:
+  scrutiny:
+    image: ghcr.io/analogj/scrutiny:v0.11.0-omnibus
+    container_name: big-bear-scrutiny
+    cap_add:
+      - SYS_RAWIO
+      - SYS_ADMIN
+    devices:
+      - /dev/sda:/dev/sda
+      - /dev/sdb:/dev/sdb
+      - /dev/nvme0:/dev/nvme0
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8080/api/health
+      timeout: 10s
+      interval: 1m30s
+      retries: 3
+      start_period: 40s
+    ports:
+      - 38080:8080
+      - 38086:8086
+    volumes:
+      - /DATA/AppData/scrutiny/config:/opt/scrutiny/config
+      - /DATA/AppData/scrutiny/influxdb:/opt/scrutiny/influxdb
+      - /run/udev:/run/udev:ro
+    restart: unless-stopped

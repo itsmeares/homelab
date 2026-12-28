@@ -1,0 +1,26 @@
+name: home-assistant
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.12.3
+    container_name: homeassistant
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      TZ: Europe/London
+    volumes:
+      - /DATA/AppData/home-assistant/config:/config
+      - /DATA/AppData/Backups/home-assistant:/config/backups
+  matter-server:
+    image: ghcr.io/matter-js/matterjs-server:1.6.2
+    container_name: matter-server
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    environment:
+      LISTEN_ADDRESS: 127.0.0.1
+      PRIMARY_INTERFACE: enp4s0
+      # Govee H600D firmware 1.00.14 does not report its vendor id
+      ENABLE_TEST_NET_DCL: "true"
+    volumes:
+      - /DATA/AppData/home-assistant/matter:/data
