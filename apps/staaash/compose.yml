@@ -10,7 +10,7 @@ x-logging: &logging
 services:
   staaash:
     container_name: staaash_server
-    image: ghcr.io/itsmeares/staaash:${STAAASH_VERSION:-v2.3.0-rc.1}
+    image: ghcr.io/itsmeares/staaash:${STAAASH_VERSION:-v2.3.0}
     # Root unless STAAASH_USER is set in .env. Guide: https://staaash.org/docs/configuration/#run-as-your-own-user
     user: "${STAAASH_USER:-root}"
 
@@ -70,7 +70,7 @@ services:
 
   worker:
     container_name: staaash_worker
-    image: ghcr.io/itsmeares/staaash:${STAAASH_VERSION:-v2.3.0-rc.1}
+    image: ghcr.io/itsmeares/staaash:${STAAASH_VERSION:-v2.3.0}
     user: "${STAAASH_USER:-root}"
 
     command: node /worker/dist/index.js
@@ -86,8 +86,9 @@ services:
     volumes:
       # Do not edit the next line. To change where files are stored, edit UPLOAD_LOCATION in the .env file
       - ${UPLOAD_LOCATION:-./library}:/data/files
-      # Backup drives go in compose.override.yml, so an update keeps them.
+      # Backup drive, shown as wd-red in Admin > Backups.
       # Guide: https://staaash.org/docs/backup-and-restore/
+      - /mnt/wd-red-3tb/staaash-backup:/backups/wd-red
 
     depends_on:
       - db
