@@ -3,7 +3,7 @@
 
   config    write multi-scrobbler config from secrets/ (and refresh the Apple web token)
   watch     Signal alert when Koito or multi-scrobbler is unhealthy or the Apple token is close to expiry
-  gapfill   add stats.fm plays that multi-scrobbler missed to Koito and ListenBrainz
+  gapfill   add stats.fm plays that multi-scrobbler missed to Koito, ListenBrainz and TuneTrail
   backup    gzip a Koito export into Backups/koito, keep 7
 """
 import base64
@@ -26,6 +26,7 @@ MS_CONFIG = f"{ROOT}/multi-scrobbler/config"
 STATE = f"{ROOT}/work/ops-state.json"
 BACKUPS = "/DATA/AppData/Backups/koito"
 KOITO = "http://127.0.0.1:4110"
+TUNETRAIL = "http://127.0.0.1:4111"
 MS = os.environ["MULTI_SCROBBLER_URL"]
 SIGNAL = "http://127.0.0.1:8089"
 SIGNAL_NUMBER = os.environ["SIGNAL_NUMBER"]
@@ -128,7 +129,11 @@ def cmd_config():
                                             "data": {"url": "http://koito:4110", "token": key, "username": KOITO_USER}}])
     write_json(f"{MS_CONFIG}/listenbrainz.json", [{"id": "listenbrainz", "name": "ListenBrainz", "configureAs": "client",
                                                    "data": {"token": secret("lb_token"), "username": LB_USER,
-                                                            "url": "https://api.listenbrainz.org"}}])
+                                                            "url": "https://api.listenbrainz.org"}},
+                                                  # TuneTrail started from a copy of Koito's database, so Koito's key works there.
+                                                  {"id": "tunetrail", "name": "TuneTrail", "configureAs": "client",
+                                                   "data": {"token": key, "username": "default",
+                                                            "url": "http://tunetrail:4110/apis/listenbrainz"}}])
     changed = old.get("token") != token or old.get("mediaUserToken") != secret("apple_media_user_token")
     write_json(apple_path, apple)
     st = load_state()
@@ -137,6 +142,12 @@ def cmd_config():
     print(f"apple token expires {time.strftime('%Y-%m-%d', time.gmtime(jwt_exp(token)))}, changed={changed}")
     if changed and subprocess.run(["docker", "inspect", "multi-scrobbler"], capture_output=True).returncode == 0:
         subprocess.run(["docker", "restart", "multi-scrobbler"], check=True, capture_output=True)
+
+
+def recording_health(code, msgs):
+    """Leave out TuneTrail: it only shows stats, so its trouble must not raise or hide a recording alert."""
+    rest = [m for m in msgs if "TuneTrail" not in m]
+    return (200 if msgs and not rest else code), rest
 
 
 def cmd_watch():
@@ -148,6 +159,7 @@ def cmd_watch():
         code, msgs = e.code, json.loads(e.read() or b"{}").get("messages", [])
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
         code, msgs = 0, [f"multi-scrobbler unreachable: {e}"]
+    code, msgs = recording_health(code, msgs)
     try:
         with urllib.request.urlopen(f"{KOITO}/apis/web/v1/health", timeout=30) as r:
             koito_ok = r.status == 200
@@ -189,6 +201,8 @@ def cmd_gapfill():
             sys.argv = ["x", "submit", f"{KOITO}/apis/listenbrainz", f"{d}/ktok", f"{d}/new.jsonl"]
             scrobbles.main()
             sys.argv = ["x", "submit", "https://api.listenbrainz.org", f"{SECRETS}/lb_token", f"{d}/new.jsonl"]
+            scrobbles.main()
+            sys.argv = ["x", "submit", f"{TUNETRAIL}/apis/listenbrainz", f"{d}/ktok", f"{d}/new.jsonl"]
             scrobbles.main()
         print(f"gapfill: {n} plays added")
 
