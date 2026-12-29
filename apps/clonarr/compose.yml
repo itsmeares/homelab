@@ -2,7 +2,7 @@ name: clonarr
 
 services:
   main_app:
-    image: ghcr.io/prophetse7en/clonarr:v3.7.0
+    image: ghcr.io/prophetse7en/clonarr:v3.8.0
     container_name: clonarr
     environment:
       - PGID=1000

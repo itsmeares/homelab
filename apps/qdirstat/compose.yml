@@ -1,6 +1,6 @@
 services:
   qdirstat:
-    image: lscr.io/linuxserver/qdirstat:2.0.20261116
+    image: lscr.io/linuxserver/qdirstat:2.0.1
     container_name: qdirstat
     restart: unless-stopped
 
