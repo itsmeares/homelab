@@ -2,7 +2,7 @@ name: radarr
 
 services:
   app:
-    image: linuxserver/radarr:7.0.3
+    image: linuxserver/radarr:7.1.2
     container_name: radarr
     environment:
       - PGID=1000
