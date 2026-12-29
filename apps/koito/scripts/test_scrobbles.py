@@ -1,3 +1,4 @@
+import importlib
 import io
 import json
 import os
@@ -232,6 +233,18 @@ class HttpTest(unittest.TestCase):
             self.assertEqual(s.http_json("http://x"), {"ok": 1})
         finally:
             s.urllib.request.urlopen, s.time.sleep = real_open, real_sleep
+
+
+class WatchTest(unittest.TestCase):
+    def test_tunetrail_trouble_does_not_raise_or_hide_an_alert(self):
+        for name in ("MULTI_SCROBBLER_URL", "SIGNAL_NUMBER", "KOITO_USERNAME"):
+            os.environ.setdefault(name, "x")
+        health = importlib.import_module("scrobble-ops").recording_health
+        viewer, koito = "Client listenbrainz - TuneTrail is not ready.", "Client koito - Koito is not ready."
+        self.assertEqual(health(200, []), (200, []))
+        self.assertEqual(health(500, [viewer]), (200, []))
+        self.assertEqual(health(500, [viewer, koito]), (500, [koito]))
+        self.assertEqual(health(500, []), (500, []))
 
 
 if __name__ == "__main__":

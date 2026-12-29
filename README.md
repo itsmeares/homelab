@@ -15,6 +15,7 @@ My home server: one mini PC that runs my films, photos, files, music, lights and
 <img src="https://raw.githubusercontent.com/itsmeares/staaash/HEAD/apps/web/public/favicon-64.png" width="20" height="20" align="top" alt=""> <a href="apps/staaash">Staaash</a>, file drive<br>
 <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/koito.png" width="20" height="20" align="top" alt=""> <a href="apps/koito">Koito</a>, my whole listening history<br>
 <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/multi-scrobbler.png" width="20" height="20" align="top" alt=""> <a href="apps/koito">multi-scrobbler</a>, sends my Apple Music plays to Koito<br>
+<img src="https://raw.githubusercontent.com/ebrgr/tunetrail/HEAD/assets/brand/icon.png" width="20" height="20" align="top" alt=""> <a href="apps/tunetrail">TuneTrail</a>, more stats from the same plays<br>
 <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/metube.png" width="20" height="20" align="top" alt=""> <a href="apps/metube">MeTube</a>, video downloads<br>
 <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/pairdrop.png" width="20" height="20" align="top" alt=""> <a href="apps/pairdrop">PairDrop</a>, send files between devices
 </td></tr>
