@@ -10,7 +10,9 @@ services:
       TZ: Europe/London
     volumes:
       - /DATA/AppData/home-assistant/config:/config
-      - /DATA/AppData/Backups/home-assistant:/config/backups
+      - /mnt/wd-red-3tb/backups/home-assistant:/config/backups
+      # Empty folder, only used to read how full the Seagate disk is
+      - /mnt/seagate-2tb/lost+found:/disks/seagate:ro
   matter-server:
     image: ghcr.io/matter-js/matterjs-server:1.6.2
     container_name: matter-server
