@@ -84,6 +84,10 @@
             - title: Koito
               url: https://music.${DOMAIN}
               icon: sh:koito
+            - title: Odin Tracker
+              url: https://${TAILNET_NAME}:9446
+              check-url: http://dynacat-data.internal:4120/
+              icon: si:theodinproject
             - title: MeTube
               url: http://${TAILNET_IP}:8082
               check-url: http://${LAN_IP}:8082
