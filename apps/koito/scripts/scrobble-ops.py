@@ -3,7 +3,6 @@
 
   config    write multi-scrobbler config from secrets/ (and refresh the Apple web token)
   watch     Signal alert when Koito or multi-scrobbler is unhealthy or the Apple token is close to expiry
-  gapfill   add stats.fm plays that multi-scrobbler missed to Koito, ListenBrainz and TuneTrail
   backup    gzip a Koito export into Backups/koito, keep 7
 """
 import base64
@@ -15,7 +14,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -26,17 +24,12 @@ MS_CONFIG = f"{ROOT}/multi-scrobbler/config"
 STATE = f"{ROOT}/work/ops-state.json"
 BACKUPS = "/DATA/AppData/Backups/koito"
 KOITO = "http://127.0.0.1:4110"
-TUNETRAIL = "http://127.0.0.1:4111"
 MS = os.environ["MULTI_SCROBBLER_URL"]
 SIGNAL = "http://127.0.0.1:8089"
 SIGNAL_NUMBER = os.environ["SIGNAL_NUMBER"]
 KOITO_USER = os.environ["KOITO_USERNAME"]
 LB_USER = "itsmeares"
-STATSFM_USER = "itsmeares"
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"}
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import scrobbles  # noqa: E402
 
 
 def secret(name):
@@ -185,28 +178,6 @@ def cmd_watch():
     save_state(st)
 
 
-def cmd_gapfill():
-    with tempfile.TemporaryDirectory() as d:
-        opener = koito_session()
-        with open(f"{d}/koito.json", "wb") as f:
-            f.write(opener.open(f"{KOITO}/apis/web/v1/export", timeout=600).read())
-        scrobbles.fetch_statsfm(STATSFM_USER, f"{d}/sf.jsonl", time.time() - 3 * 86400)
-        sys.argv = ["x", "merge", "--koito", f"{d}/koito.json", "--statsfm", f"{d}/sf.jsonl",
-                    "--out-lb", f"{d}/new.jsonl", "--lb-missing-from", "statsfm"]
-        scrobbles.main()
-        n = sum(1 for _ in open(f"{d}/new.jsonl"))
-        if n:
-            with open(f"{d}/ktok", "w") as f:
-                f.write(secret("koito_api_key"))
-            sys.argv = ["x", "submit", f"{KOITO}/apis/listenbrainz", f"{d}/ktok", f"{d}/new.jsonl"]
-            scrobbles.main()
-            sys.argv = ["x", "submit", "https://api.listenbrainz.org", f"{SECRETS}/lb_token", f"{d}/new.jsonl"]
-            scrobbles.main()
-            sys.argv = ["x", "submit", f"{TUNETRAIL}/apis/listenbrainz", f"{d}/ktok", f"{d}/new.jsonl"]
-            scrobbles.main()
-        print(f"gapfill: {n} plays added")
-
-
 def cmd_backup():
     os.makedirs(BACKUPS, exist_ok=True)
     data = koito_session().open(f"{KOITO}/apis/web/v1/export", timeout=600).read()
@@ -221,7 +192,7 @@ def cmd_backup():
 
 
 if __name__ == "__main__":
-    cmds = {"config": cmd_config, "watch": cmd_watch, "gapfill": cmd_gapfill, "backup": cmd_backup}
+    cmds = {"config": cmd_config, "watch": cmd_watch, "backup": cmd_backup}
     if len(sys.argv) != 2 or sys.argv[1] not in cmds:
         sys.exit(__doc__)
     try:
