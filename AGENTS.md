@@ -24,6 +24,7 @@ The repo says how things should run. Before you answer or change anything, check
 - These are only examples and are changed by hand: `system/network` for `/etc/netplan`, `system/storage/fstab.example` for `/etc/fstab`, and `system/sudoers.example` for `/etc/sudoers.d`, where the server splits it over four files. `system/packages.txt` lists what to install first, plus `micro` from snap.
 - Settings made inside an app, such as Uptime Kuma checks, AdGuard Home lists or Sonarr profiles, stay in that app's data.
 - Coolify writes its own files in `/data/coolify`. Don't edit them by hand.
+- `apps/home-assistant/pc/` runs on the desktop PC, not here. After a change, copy it there and run `setup.ps1` again.
 - Better ZCP keeps its game servers in `/opt/zomboid-panel`. It looks like an old install, but it is in use.
 - Tailscale Serve sends its main HTTPS address to T3 Code on port 3773, 9444 to port 3200 and 9445 to Byparr on 8191.
 
