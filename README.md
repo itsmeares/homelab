@@ -20,7 +20,7 @@ My home server: one mini PC that runs my films, photos, files, music, lights and
 <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/pairdrop.png" width="20" height="20" align="top" alt=""> <a href="apps/pairdrop">PairDrop</a>, send files between devices
 </td></tr>
 <tr><th align="left">Home</th><td>
-<img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/home-assistant.png" width="20" height="20" align="top" alt=""> <a href="apps/home-assistant">Home Assistant</a>, lights
+<img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/home-assistant.png" width="20" height="20" align="top" alt=""> <a href="apps/home-assistant">Home Assistant</a>, lights and my desktop PC
 </td></tr>
 <tr><th align="left">Downloads</th><td>
 <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/qbittorrent.png" width="20" height="20" align="top" alt=""> <a href="apps/qbittorrent">qBittorrent</a>, torrents<br>
@@ -40,7 +40,6 @@ My home server: one mini PC that runs my films, photos, files, music, lights and
 <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/scrutiny-light.png" width="20" height="20" align="top" alt=""> <a href="apps/scrutiny">Scrutiny</a>, disk health<br>
 <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/adguard-home.png" width="20" height="20" align="top" alt=""> <a href="apps/adguard-home">AdGuard Home</a>, ad blocking<br>
 <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/qdirstat.png" width="20" height="20" align="top" alt=""> <a href="apps/qdirstat">QDirStat</a>, disk space<br>
-<img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/olivetin.png" width="20" height="20" align="top" alt=""> <a href="apps/olivetin">OliveTin</a>, wakes my desktop<br>
 <a href="apps/signal-api">signal-api</a>, alerts on Signal<br>
 <a href="apps/coturn">coturn</a>, PairDrop over the internet
 </td></tr>
